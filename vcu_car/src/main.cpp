@@ -39,6 +39,30 @@ void DTI550_decode(const CAN_message_t &msg);
 #define APPS_PIN  A8         // APPS1 (5 V sensor via x0.662 divider)
 #define APPS2_PIN A7         // APPS2 (3.3 V sensor via x0.675 divider)
 #define BPS_PIN   A6         // BPS
+
+// ---- 12 V safety relay outputs (VCU PCB, SR11-12V-200-2C via AO3400A) ----
+//   APPS RLY (pin 9,  Q18) : implausibility relay
+//   SCS  RLY (pin 10, Q16) : shutdown-circuit relay
+//
+// Wiring (from the relay-logic schematic): AO3400A is an N-channel low-side
+// driver (pin HIGH -> coil energized). The SDC passes through the relays' NC
+// contacts (SDC IN -> SDC APPS -> SDC OUT). Therefore this is ENERGIZE-TO-OPEN:
+//   pin LOW  -> coil de-energized -> NC closed -> SDC loop CLOSED  -> RUN
+//   pin HIGH -> coil energized    -> contact open -> SDC loop OPEN -> SHUTDOWN
+// So SAFE (shut down) = drive HIGH; RUN (allow) = drive LOW.
+//
+// >>> VERIFY WITH A METER BEFORE HV: drive the pin HIGH and confirm continuity
+//     COM_1<->NC_1 (SDC path) actually OPENS. If HIGH keeps it closed, the two
+//     levels below are swapped. Getting this backwards means the VCU cannot open
+//     the shutdown circuit on a fault -- the dangerous failure. <<<
+#define APPS_RLY_PIN 9
+#define SCS_RLY_PIN  10
+static const int RELAY_SAFE_LEVEL = HIGH;   // energize -> open SDC -> shutdown
+static const int RELAY_RUN_LEVEL  = LOW;    // de-energize -> NC closed -> run
+// Hold both relays SAFE (SDC open) for this long after boot, regardless of
+// state, so a reset can never release the shutdown circuit before the VCU has
+// proven itself healthy.
+static const uint32_t RELAY_SAFE_START_MS = 1000;
 static const uint32_t CMD_DIVIDER  = 20;     // 1 kHz / 20 -> 50 Hz
 static const uint32_t TELEMETRY_MS = 100;
 static const uint32_t WATCHDOG_MS  = 100;
@@ -145,6 +169,22 @@ static void canRxTask(void *) {
     }
 }
 
+// Drive the two 12 V safety relays from the current safety state, fail-safe.
+// SAFE = drive the coil to OPEN the SDC (shutdown). Both relays are in series in
+// the shutdown circuit, so opening EITHER shuts the car down.
+//   APPS relay <- T11.8 APPS implausibility
+//   SCS  relay <- system-loss faults (stale CAN, inverter fault)
+// During the safe-start window after boot, both are held SAFE (SDC open) so a
+// reset never releases the shutdown circuit before the VCU is proven healthy.
+// (Watchdog + full R2D arming gating come with the Phase-2 state machine.)
+static void driveRelays(const VcuOutputs &out) {
+    bool bootHold = (millis() < RELAY_SAFE_START_MS);
+    bool appsSafe = bootHold || out.appsImplaus;
+    bool scsSafe  = bootHold || out.canStale || out.invFault;
+    digitalWriteFast(APPS_RLY_PIN, appsSafe ? RELAY_SAFE_LEVEL : RELAY_RUN_LEVEL);
+    digitalWriteFast(SCS_RLY_PIN,  scsSafe  ? RELAY_SAFE_LEVEL : RELAY_RUN_LEVEL);
+}
+
 // ===================== controlTask (prio 7) =====================
 static void controlTask(void *) {
     osWatchdogRegister();
@@ -176,6 +216,10 @@ static void controlTask(void *) {
             VcuInputs  in{ millis(), dtiLastUpdateMs, dtiCopy };
             VcuOutputs out{};
             app.control(in, out);           // <-- identical call in both kernels
+
+            // Hardware safety outputs first: open the SDC on a fault before (or
+            // alongside) commanding zero torque over CAN.
+            driveRelays(out);
 
             if (osMutexTake(&canMtx, 2)) {
                 Can2.write(dtiDriveEnable(true));
@@ -332,16 +376,21 @@ static void telemetryTask(void *) {
         uint32_t mps   = ((now   - lastMs)    * 1000UL) / realMs;  // millis()/sec: 1000 = honest
         lastLoops = loops; lastTick = tick; lastMs = now; lastCyc = cyc;
 
-        if (have)
+        if (have) {
+            bool scsOpen  = s.out.canStale || s.out.invFault;   // SCS relay -> SDC open
+            bool appsOpen = s.out.appsImplaus;                   // APPS relay -> SDC open
             Serial.printf("[mini] A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%) BPPC %s "
-                          "stale %d inv %d | trq %.1f Vin %.1f Flt %u | ctrl %lu tick %lu millis %lu\n",
+                          "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
+                          "ctrl %lu tick %lu millis %lu\n",
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : "ok  ",
                 s.out.bpsADC, s.out.brakePct,
                 s.out.bppcCut ? "CUT" : "ok", s.out.canStale, s.out.invFault,
+                scsOpen ? "OPEN" : "run", appsOpen ? "OPEN" : "run",
                 s.out.torqueCmd, s.dti.Actual_InputVoltage,
                 s.dti.Actual_FaultCode,
                 (unsigned long)hz, (unsigned long)tps, (unsigned long)mps);
+        }
 
         // Periodic health line for soak testing: one line every ~10 s carrying
         // uptime + per-task stack high-water. A reboot is then unmissable (uptime
@@ -352,7 +401,8 @@ static void telemetryTask(void *) {
         if (now - lastHealth >= 10000) {
             lastHealth = now;
             uint32_t total = osStackTotalWords();
-            Serial.printf("# health up %lu ms |", (unsigned long)now);
+            Serial.printf("# health up %lu ms SD:%s |", (unsigned long)now,
+                          logger.ok() ? "ok" : "FAIL");
             for (int i = 0; i < osTaskCount(); i++) {
                 const char *nm = osTaskName(i);
                 if (nm) Serial.printf(" %s %lu", nm,
@@ -376,6 +426,11 @@ static void watchdogTask(void *) {
 
 // ===================== boot =====================
 void setup() {
+    // Safety relays FIRST, before waiting on Serial or anything else: force both
+    // to SAFE (SDC open / shutdown) the moment we have control of the pins.
+    pinMode(APPS_RLY_PIN, OUTPUT); digitalWriteFast(APPS_RLY_PIN, RELAY_SAFE_LEVEL);
+    pinMode(SCS_RLY_PIN,  OUTPUT); digitalWriteFast(SCS_RLY_PIN,  RELAY_SAFE_LEVEL);
+
     Serial.begin(115200);
     while (!Serial && millis() < 2000) {}
 

@@ -1,13 +1,19 @@
 #include "DataLogger.h"
 
 bool DataLogger::begin(const char* baseName, int csPin) {
-    if (!SD.begin(csPin)) return (ok_ = false);
+    if (!SD.begin(csPin)) {
+        Serial.println("SD: SD.begin FAILED - no card, not seated, or not FAT32");
+        return (ok_ = false);
+    }
 
     int idx = 0; String fn;
     do { fn = String(baseName) + String(idx++) + ".csv"; } while (SD.exists(fn.c_str()));
 
     file_ = SD.open(fn.c_str(), FILE_WRITE);
-    if (!file_) return (ok_ = false);
+    if (!file_) {
+        Serial.println("SD: card OK but file open FAILED - " + fn);
+        return (ok_ = false);
+    }
 
     file_.println(
         "t_ms,appsADC,pedalPct,bpsADC,brakePct,bppc,canStale,invFault,torqueCmd,"
