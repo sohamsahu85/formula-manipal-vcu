@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+node_modules/
+tools/hostshot/build/
+tools/hostshot/out/
