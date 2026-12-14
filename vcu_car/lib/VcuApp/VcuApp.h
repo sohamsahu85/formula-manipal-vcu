@@ -51,6 +51,10 @@ namespace VcuCal {
     constexpr float    BPPC_TRIP_PCT       = 25.0f;  // throttle trip while braking
     constexpr float    BPPC_CLEAR_PCT      =  5.0f;  // throttle to clear the latch
     constexpr float    BRAKE_CMD_PCT       =  5.0f;  // above this send brake, not current
+    // Brake light: simple pressure threshold with a little hysteresis so it
+    // doesn't flicker around the trip point. Independent of every fault cut.
+    constexpr float    BRAKE_LIGHT_ON_PCT  = 10.0f;  // light ON above this
+    constexpr float    BRAKE_LIGHT_OFF_PCT =  6.0f;  // light OFF below this
     constexpr float    APPS_MAX_RISE       =  5.0f;  // %/tick rising slew limit
     constexpr float    FILTER_ALPHA        =  0.10f; // EMA ~18 Hz at 1 kHz
     constexpr uint32_t CAN_TIMEOUT_MS      = 200;    // stale inverter feedback
@@ -60,6 +64,7 @@ struct VcuInputs {
     uint32_t    nowMs;
     uint32_t    dtiLastUpdateMs;   // 0 = never heard from the inverter
     DTI550_Data dti;
+    bool        driveAllowed = true;  // false -> torque forced to 0 (R2D not reached)
 };
 
 struct VcuOutputs {
@@ -72,6 +77,7 @@ struct VcuOutputs {
     bool     bppcCut, canStale, invFault;
     bool     appsImplaus;          // T11.8: the two APPS disagree (latched)
     bool     sendBrake;            // true -> adapter sends brake, else current
+    bool     brakeLight;           // brake-pressure threshold -> drive the light
 };
 
 class VcuApp {
@@ -120,6 +126,7 @@ private:
     float    apps2Med_     = 0;
     float    appsCmdPrev_  = 0;
     bool     bppcLatched_  = false;
+    bool     brakeLightOn_ = false;
     uint32_t implausSince_ = 0;        // ms when disagreement began (0 = plausible)
     bool     implausLatched_ = false;  // T11.8 cut active
 };

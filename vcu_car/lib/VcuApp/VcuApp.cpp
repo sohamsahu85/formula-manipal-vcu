@@ -62,6 +62,11 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     out.brakePct = clampf((float)mapInt(out.bpsADC, 0, VcuCal::BPS_PRESSED_ADC, 0, 100),
                           0.0f, 100.0f);
 
+    // ---- brake light: pressure threshold with hysteresis ----
+    if (out.brakePct > VcuCal::BRAKE_LIGHT_ON_PCT)        brakeLightOn_ = true;
+    else if (out.brakePct < VcuCal::BRAKE_LIGHT_OFF_PCT)  brakeLightOn_ = false;
+    out.brakeLight = brakeLightOn_;
+
     // ---- APPS/Brake plausibility (BPPC): judge the REAL pedal, then cut ----
     // (Feeding the already-cut value back in would clear the latch instantly.)
     out.bppcCut = bppcCheck(apps, out.brakePct);
@@ -75,6 +80,11 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
                    ((uint32_t)(in.nowMs - in.dtiLastUpdateMs) > VcuCal::CAN_TIMEOUT_MS);
     out.invFault = (in.dti.Actual_FaultCode != 0);
     if (out.canStale || out.invFault) apps = 0.0f;
+
+    // ---- start-up sequence: no torque until ready-to-drive is reached ----
+    // Cut BEFORE the slew limiter so the command is 0 on entry to DRIVE and
+    // then ramps up gradually, instead of jumping to the pedal position.
+    if (!in.driveAllowed) apps = 0.0f;
 
     // ---- rising slew limit; a cut passes straight through (safe direction) ----
     float d = apps - appsCmdPrev_;

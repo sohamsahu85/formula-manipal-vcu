@@ -1,0 +1,66 @@
+# Handoff: moving work to another laptop (2026-12-15)
+
+Read this first on the new machine, and point Claude at it ("read HANDOFF.md").
+
+## Setting up on the new laptop (from GitHub)
+```
+git clone https://github.com/sohamsahu85/formula-manipal-vcu.git D:\FormulaManipal
+cd D:\FormulaManipal
+git checkout vcu-dash-gui
+git worktree add vcu_car_telemetry_v2 telemetry-v2
+```
+Then open `D:\FormulaManipal\vcu_car`, run `claude`, and say "read HANDOFF.md".
+
+Not on GitHub (the repo is public), so carry these separately if needed: `RESCON_2026/` decks,
+the converted CAN logs (`vcu_car_telemetry_v2/vcu_car/tools/out/`) and the Claude chat history.
+They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
+
+## Repo layout
+- Git repo root: `D:\FormulaManipal` (remote: github.com/sohamsahu85/formula-manipal-vcu, **public**)
+- Branches:
+  - `vcu-dash-gui` (checked out in `D:\FormulaManipal`): last commit bfd8147, dash GUI
+  - `telemetry-v2`: a **git worktree** at `D:\FormulaManipal\vcu_car_telemetry_v2`
+  - `main`: 63f52fa
+- Keep the same drive path (`D:\FormulaManipal`) on the new laptop. The worktree link and
+  Claude's session history are both keyed to that absolute path.
+
+## Work in progress (UNCOMMITTED, on branch vcu-dash-gui)
+
+### 1. vcu_car: start-up / ready-to-drive sequence, brake light, richer SD log
+- New `vcu_car/lib/VcuApp/DriveState.h`: pure-logic R2D state machine
+  IDLE -> TS_ON (bus > 60 V for 500 ms) -> BUZZER (brake + fresh start press, 2 s) -> DRIVE.
+  Fault or stale CAN drops back to TS_ON; TS lost drops to IDLE. A reboot never re-arms DRIVE.
+- `VcuApp`: `VcuInputs.driveAllowed` (torque forced to 0 before the slew limiter),
+  brake light with hysteresis (on > 10 %, off < 6 %), `VcuOutputs.brakeLight`.
+- `main.cpp`: DriveState wired into controlTask; `dtiDriveEnable(drv.driveAllowed())`;
+  `relayStates()` is now the single source of truth for relay state (driver, SD log, telemetry);
+  telemetry line shows the drive state and LIGHT.
+- `DataLogger`: logs both APPS channels, every cut flag, relay states, drive state, brake light;
+  it stops logging after 3 consecutive failed writes, so the health line shows SD:FAIL.
+- **OPEN TODO:** `START_BTN_PIN`, `BUZZER_PIN`, `BRAKE_LIGHT_PIN` are `-1` in `vcu_car/src/main.cpp`.
+  Set them from the VCU PCB schematic (harness "VCU D2": pin 5 BUZZER, pin 6 BRAKE LIGHT, START).
+  Until then the car can never reach DRIVE, so torque stays 0 (safe default).
+  Polarity (start = active LOW with pullup, outputs = active HIGH) still needs a bench check.
+- Host test (passes, 0 failures on 2026-12-15), run from `vcu_car`:
+  `g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test`
+- Not yet built with PlatformIO for the Teensy, and not flashed.
+
+### 2. vcu_car/diagrams (untracked): power_architecture_v2.svg + collage images
+
+### 3. telemetry-v2 worktree (untracked `vcu_car/tools/`)
+`log2motec.py` (SD CSV -> MoTeC .ld/.ldx), `make_workbook.py`, and converted logs in `tools/out/`.
+
+### 4. Outside the vcu_car project (untracked)
+- `RESCON_2026/`: telemetry-audit deck v1..v5 (pptx/pdf), speech and Q&A scripts, `build_deck_v*.py`.
+- `relay_test/`: small PlatformIO relay bench test.
+
+## vcu_dash build notes (from Claude's memory)
+- Plain `pio run` failed on the old laptop because C: was full (a truncated framework install).
+  It was built with `PLATFORMIO_CORE_DIR=D:\platformio`. On a new laptop with free space,
+  a normal PlatformIO install should work.
+- Visual check without hardware: `sh tools/hostshot/build.sh` in `vcu_dash`, which renders the
+  screens to `tools/hostshot/out` (needs msys2 gcc). Not yet flashed or tested on the panel.
+- `vcu_dash/tools/node_modules` is not in the bundle. Run `npm install` in `vcu_dash/tools` if needed.
+
+## Junk to delete (zero-byte files from broken shell redirects, safe to remove)
+In `vcu_car/`: `%d 0 1 100%% 105 2 2.5s FLUSH_MS) LVMS Project T(x m)) t.segTmax[hot]) ui_theme_count())`, `lib/torque`.

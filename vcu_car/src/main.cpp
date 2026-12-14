@@ -1,9 +1,11 @@
 /*
- * Formula Manipal VCU - miniOS ADAPTER  -  Teensy 4.1
- * ===================================================
- * Same ../shared_libs/VcuApp control logic as the FreeRTOS build. Only the
- * kernel and this adapter differ, so any behavioural divergence between the two
- * firmwares is a KERNEL issue, not a logic issue.
+ * Formula Manipal VCU - CAR firmware on miniOS  -  Teensy 4.1
+ * ===========================================================
+ * Runs the car-specific VcuApp control law (vendored in lib/VcuApp: dual-APPS
+ * T11.8 plausibility, BPPC, stale-CAN / inverter-fault cuts, slew limit) on the
+ * validated miniOS kernel (lib/miniOS). This is the car's working copy; the
+ * frozen references (../vcu_minios, ../vcu_freertos, ../shared_libs) are not
+ * touched by changes made here.
  *
  * Task table (mirrors the FreeRTOS build's ordering)
  *   controlTask    prio 7  1 kHz   sample -> (50 Hz) control -> CAN TX
@@ -25,20 +27,40 @@
 #include "miniOS.h"
 #include "DTI550.h"
 #include "VcuApp.h"
+#include "DriveState.h"
 #include "VcuSelfTest.h"
 #include "DataLogger.h"
 
 void DTI550_decode(const CAN_message_t &msg);
 
 // ---------------- Pins / rates ----------------
-// VCU PCB (confirmed 2026-08-29): APPS1=A8, APPS2=A7, BPS=A6.
-// This first real-board trial still uses SINGLE APPS (A8) with the existing
-// 10-bit VcuApp logic, to confirm the firmware runs on the actual hardware.
-// APPS2 (A7) dual-sensor T11.8 plausibility + measured calibration are the
-// next step, not this trial.
-#define APPS_PIN  A8         // APPS1 (5 V sensor via x0.662 divider)
+// VCU PCB (confirmed 2026-08-29): APPS1=A8, APPS2=A7, BPS=A6. Both APPS
+// channels feed the dual-sensor T11.8 plausibility check; 12-bit reads, with
+// the measured calibration in VcuCal (VcuApp.h).
+#define APPS_PIN  A8        // APPS1 (5 V sensor via x0.662 divider)
 #define APPS2_PIN A7         // APPS2 (3.3 V sensor via x0.675 divider)
 #define BPS_PIN   A6         // BPS
+
+// ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
+// >>> SET THESE FROM THE VCU PCB SCHEMATIC. <<<  -1 = not assigned yet.
+// The harness lists them as connector pins ("VCU D2": pin 5 BUZZER, pin 6
+// BRAKE LIGHT, plus the START input) but not their Teensy GPIO numbers, so they
+// are deliberately NOT guessed here.
+// Safe default while unassigned: no start button -> the car can never reach
+// ready-to-drive, so torque stays at 0. The brake light / buzzer are simply off.
+#define START_BTN_PIN    -1   // start button input
+#define BUZZER_PIN       -1   // R2D buzzer output
+#define BRAKE_LIGHT_PIN  -1   // brake light output
+// Polarity: VERIFY on the bench. Start button assumed to pull the pin LOW
+// (INPUT_PULLUP); buzzer / brake-light drivers assumed active HIGH.
+static const int START_PRESSED_LEVEL = LOW;
+static const int OUT_ON_LEVEL        = HIGH;
+static inline bool readStart() {
+    return START_BTN_PIN >= 0 && digitalRead(START_BTN_PIN) == START_PRESSED_LEVEL;
+}
+static inline void writeOut(int pin, bool on) {
+    if (pin >= 0) digitalWriteFast(pin, on ? OUT_ON_LEVEL : !OUT_ON_LEVEL);
+}
 
 // ---- 12 V safety relay outputs (VCU PCB, SR11-12V-200-2C via AO3400A) ----
 //   APPS RLY (pin 9,  Q18) : implausibility relay
@@ -105,7 +127,9 @@ static DataLogger logger;
 static OsMutex dtiMtx, canMtx, snapMtx;
 static volatile uint32_t dtiLastUpdateMs = 0;
 
-struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; };
+static DriveState drv;                      // start-up / ready-to-drive sequence
+
+struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; };
 static Snapshot      shared;                // Control -> Log / Telemetry
 static volatile bool sharedFresh = false;   // set by Control, cleared by Log
 
@@ -177,10 +201,18 @@ static void canRxTask(void *) {
 // During the safe-start window after boot, both are held SAFE (SDC open) so a
 // reset never releases the shutdown circuit before the VCU is proven healthy.
 // (Watchdog + full R2D arming gating come with the Phase-2 state machine.)
+// Single source of truth for "is this relay commanding the SDC open?", so the
+// relay driver, the SD log and the telemetry line can never disagree.
+static inline void relayStates(const VcuOutputs &out, uint32_t nowMs,
+                               bool &scsOpen, bool &appsOpen) {
+    bool bootHold = (nowMs < RELAY_SAFE_START_MS);
+    appsOpen = bootHold || out.appsImplaus;
+    scsOpen  = bootHold || out.canStale || out.invFault;
+}
+
 static void driveRelays(const VcuOutputs &out) {
-    bool bootHold = (millis() < RELAY_SAFE_START_MS);
-    bool appsSafe = bootHold || out.appsImplaus;
-    bool scsSafe  = bootHold || out.canStale || out.invFault;
+    bool scsSafe, appsSafe;
+    relayStates(out, millis(), scsSafe, appsSafe);
     digitalWriteFast(APPS_RLY_PIN, appsSafe ? RELAY_SAFE_LEVEL : RELAY_RUN_LEVEL);
     digitalWriteFast(SCS_RLY_PIN,  scsSafe  ? RELAY_SAFE_LEVEL : RELAY_RUN_LEVEL);
 }
@@ -196,6 +228,7 @@ static void controlTask(void *) {
 
     uint32_t    div = 0;
     DTI550_Data dtiCopy{};                  // last known-good feedback
+    VcuOutputs  lastOut{};                  // previous cycle, feeds the R2D sequence
     uint32_t    nextWake = osTickCount();   // absolute deadline (drift-free)
 
     for (;;) {
@@ -213,16 +246,37 @@ static void controlTask(void *) {
             // best-effort: keep the previous copy rather than stall the safety path
             if (osMutexTake(&dtiMtx, 1)) { dtiCopy = dti550; osMutexGive(&dtiMtx); }
 
-            VcuInputs  in{ millis(), dtiLastUpdateMs, dtiCopy };
+            // ---- start-up sequence: decides whether torque is allowed at all ----
+            // Fed from the PREVIOUS cycle's outputs (20 ms old). That lag only
+            // affects state transitions; the fault cuts inside control() act on
+            // fresh data in the same cycle.
+            uint32_t now = millis();
+            DriveInputs di;
+            di.nowMs        = now;
+            di.busV         = dtiCopy.Actual_InputVoltage;
+            di.dtiFresh     = (dtiLastUpdateMs != 0) &&
+                              ((uint32_t)(now - dtiLastUpdateMs) <= VcuCal::CAN_TIMEOUT_MS);
+            di.brakePressed = lastOut.brakePct > VcuCal::BRAKE_ACTUATED_PCT;
+            di.startPressed = readStart();
+            di.fault        = lastOut.canStale || lastOut.invFault;
+            drv.update(di);
+
+            VcuInputs  in{ now, dtiLastUpdateMs, dtiCopy, drv.driveAllowed() };
             VcuOutputs out{};
             app.control(in, out);           // <-- identical call in both kernels
+            lastOut = out;
 
             // Hardware safety outputs first: open the SDC on a fault before (or
             // alongside) commanding zero torque over CAN.
             driveRelays(out);
 
+            // Driver-interface outputs. The brake light is purely the pressure
+            // threshold; it never depends on the drive state or any fault.
+            writeOut(BRAKE_LIGHT_PIN, out.brakeLight);
+            writeOut(BUZZER_PIN,      drv.buzzer());
+
             if (osMutexTake(&canMtx, 2)) {
-                Can2.write(dtiDriveEnable(true));
+                Can2.write(dtiDriveEnable(drv.driveAllowed()));
                 Can2.write(out.sendBrake ? dtiScaled(PID_REL_BRAKE, out.brakePct)
                                          : dtiScaled(PID_REL_CURRENT, out.torqueCmd));
                 osMutexGive(&canMtx);
@@ -230,7 +284,7 @@ static void controlTask(void *) {
 
             // hand off to the low-priority tasks; skip if busy (never block)
             if (osMutexTake(&snapMtx, 0)) {
-                shared = Snapshot{ out, dtiCopy, millis() };
+                shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state() };
                 sharedFresh = true;
                 osMutexGive(&snapMtx);
             }
@@ -252,10 +306,11 @@ static void logTask(void *) {
             if (sharedFresh) { s = shared; sharedFresh = false; have = true; }
             osMutexGive(&snapMtx);
         }
-        if (have)
-            logger.logRow(s.t_ms, s.out.appsADC, s.out.pedalPct, s.out.bpsADC,
-                          s.out.brakePct, s.out.bppcCut, s.out.canStale,
-                          s.out.invFault, s.out.torqueCmd, s.dti);
+        if (have) {
+            bool scsOpen, appsOpen;
+            relayStates(s.out, s.t_ms, scsOpen, appsOpen);
+            logger.logRow(s.t_ms, s.out, scsOpen, appsOpen, s.drv, s.dti);
+        }
         osSleep(20);                        // 50 Hz, matching the command rate
     }
 }
@@ -377,14 +432,15 @@ static void telemetryTask(void *) {
         lastLoops = loops; lastTick = tick; lastMs = now; lastCyc = cyc;
 
         if (have) {
-            bool scsOpen  = s.out.canStale || s.out.invFault;   // SCS relay -> SDC open
-            bool appsOpen = s.out.appsImplaus;                   // APPS relay -> SDC open
-            Serial.printf("[mini] A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%) BPPC %s "
+            bool scsOpen, appsOpen;                              // relay -> SDC open
+            relayStates(s.out, s.t_ms, scsOpen, appsOpen);
+            Serial.printf("[mini] %s A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
+                DriveState::name((DriveState::State)s.drv),
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : "ok  ",
-                s.out.bpsADC, s.out.brakePct,
+                s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
                 s.out.bppcCut ? "CUT" : "ok", s.out.canStale, s.out.invFault,
                 scsOpen ? "OPEN" : "run", appsOpen ? "OPEN" : "run",
                 s.out.torqueCmd, s.dti.Actual_InputVoltage,
@@ -437,7 +493,14 @@ void setup() {
     pinMode(APPS_PIN,  INPUT);
     pinMode(APPS2_PIN, INPUT);
     pinMode(BPS_PIN,   INPUT);
-    analogReadResolution(12);        // 12-bit (0..4095) to match the calibration
+    if (START_BTN_PIN   >= 0) pinMode(START_BTN_PIN, INPUT_PULLUP);
+    if (BUZZER_PIN      >= 0) { pinMode(BUZZER_PIN, OUTPUT);      writeOut(BUZZER_PIN, false); }
+    if (BRAKE_LIGHT_PIN >= 0) { pinMode(BRAKE_LIGHT_PIN, OUTPUT); writeOut(BRAKE_LIGHT_PIN, false); }
+    if (START_BTN_PIN < 0)
+        Serial.println("WARNING: START_BTN_PIN unassigned - ready-to-drive unreachable, torque stays 0");
+    if (BUZZER_PIN < 0 || BRAKE_LIGHT_PIN < 0)
+        Serial.println("WARNING: BUZZER_PIN / BRAKE_LIGHT_PIN unassigned - outputs disabled");
+    analogReadResolution(12);       // 12-bit (0..4095) to match the calibration
     analogReadAveraging(16);
 
     Can2.begin();
