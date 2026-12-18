@@ -62,10 +62,8 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     out.brakePct = clampf((float)mapInt(out.bpsADC, 0, VcuCal::BPS_PRESSED_ADC, 0, 100),
                           0.0f, 100.0f);
 
-    // ---- brake light: pressure threshold with hysteresis ----
-    if (out.brakePct > VcuCal::BRAKE_LIGHT_ON_PCT)        brakeLightOn_ = true;
-    else if (out.brakePct < VcuCal::BRAKE_LIGHT_OFF_PCT)  brakeLightOn_ = false;
-    out.brakeLight = brakeLightOn_;
+    // ---- brake light: simple threshold on the filtered BPS ADC ----
+    out.brakeLight = (out.bpsADC > VcuCal::BPS_ON_ADC);
 
     // ---- APPS/Brake plausibility (BPPC): judge the REAL pedal, then cut ----
     // (Feeding the already-cut value back in would clear the latch instantly.)
@@ -78,7 +76,10 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     // ---- motor-controller faults: never drive into a faulted/silent inverter ----
     out.canStale = (in.dtiLastUpdateMs == 0) ||   // never heard from it = unsafe
                    ((uint32_t)(in.nowMs - in.dtiLastUpdateMs) > VcuCal::CAN_TIMEOUT_MS);
-    out.invFault = (in.dti.Actual_FaultCode != 0);
+    // Undervoltage = TS off (normal before precharge), handled by the R2D
+    // sequence, not here. Every other DTI fault code cuts torque + opens SCS.
+    out.invFault = (in.dti.Actual_FaultCode != 0) &&
+                   (in.dti.Actual_FaultCode != VcuCal::DTI_FAULT_UNDERVOLTAGE);
     if (out.canStale || out.invFault) apps = 0.0f;
 
     // ---- start-up sequence: no torque until ready-to-drive is reached ----

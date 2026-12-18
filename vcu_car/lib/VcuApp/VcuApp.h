@@ -51,13 +51,25 @@ namespace VcuCal {
     constexpr float    BPPC_TRIP_PCT       = 25.0f;  // throttle trip while braking
     constexpr float    BPPC_CLEAR_PCT      =  5.0f;  // throttle to clear the latch
     constexpr float    BRAKE_CMD_PCT       =  5.0f;  // above this send brake, not current
-    // Brake light: simple pressure threshold with a little hysteresis so it
-    // doesn't flicker around the trip point. Independent of every fault cut.
-    constexpr float    BRAKE_LIGHT_ON_PCT  = 10.0f;  // light ON above this
-    constexpr float    BRAKE_LIGHT_OFF_PCT =  6.0f;  // light OFF below this
+    // Brake pressed = filtered BPS ADC above this (12-bit counts). ONE threshold,
+    // used for both the brake light and the ready-to-drive brake condition.
+    // The brake light is a plain threshold on the median+EMA filtered signal,
+    // independent of every fault cut and of the drive state.
+    // >>> Confirm during the static mapping on the car: BPS at rest must read
+    //     clearly below this, or the brake light stays on. <<<
+    constexpr uint16_t BPS_ON_ADC          = 100;
     constexpr float    APPS_MAX_RISE       =  5.0f;  // %/tick rising slew limit
     constexpr float    FILTER_ALPHA        =  0.10f; // EMA ~18 Hz at 1 kHz
     constexpr uint32_t CAN_TIMEOUT_MS      = 200;    // stale inverter feedback
+
+    // DTI fault code reported while the DC bus is below the inverter's own
+    // undervoltage limit, i.e. while the tractive system is OFF. This is the
+    // normal state before precharge, so it is NOT treated as an inverter fault
+    // (that would open the SCS relay -> SDC open -> precharge impossible).
+    // Instead it is the "TS off" signal for the ready-to-drive sequence.
+    // >>> VERIFY against the DTI CAN manual / DTI tool on the car: TS off must
+    //     show Flt 2 on the telemetry line. <<<
+    constexpr uint8_t  DTI_FAULT_UNDERVOLTAGE = 0x02;
 }
 
 struct VcuInputs {
@@ -74,10 +86,10 @@ struct VcuOutputs {
     float    apps1Pct, apps2Pct;   // each sensor mapped by its own calibration
     float    brakePct;
     float    torqueCmd;            // final command AFTER cuts + slew limit
-    bool     bppcCut, canStale, invFault;
+    bool     bppcCut, canStale, invFault;  // invFault excludes undervoltage (= TS off)
     bool     appsImplaus;          // T11.8: the two APPS disagree (latched)
     bool     sendBrake;            // true -> adapter sends brake, else current
-    bool     brakeLight;           // brake-pressure threshold -> drive the light
+    bool     brakeLight;           // bpsADC > BPS_ON_ADC -> drive the light
 };
 
 class VcuApp {
@@ -126,7 +138,6 @@ private:
     float    apps2Med_     = 0;
     float    appsCmdPrev_  = 0;
     bool     bppcLatched_  = false;
-    bool     brakeLightOn_ = false;
     uint32_t implausSince_ = 0;        // ms when disagreement began (0 = plausible)
     bool     implausLatched_ = false;  // T11.8 cut active
 };

@@ -37,10 +37,14 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   telemetry line shows the drive state and LIGHT.
 - `DataLogger`: logs both APPS channels, every cut flag, relay states, drive state, brake light;
   it stops logging after 3 consecutive failed writes, so the health line shows SD:FAIL.
-- **OPEN TODO:** `START_BTN_PIN`, `BUZZER_PIN`, `BRAKE_LIGHT_PIN` are `-1` in `vcu_car/src/main.cpp`.
-  Set them from the VCU PCB schematic (harness "VCU D2": pin 5 BUZZER, pin 6 BRAKE LIGHT, START).
-  Until then the car can never reach DRIVE, so torque stays 0 (safe default).
-  Polarity (start = active LOW with pullup, outputs = active HIGH) still needs a bench check.
+- **2026-12-18 update:** TS-on = inverter NOT reporting undervoltage (DTI fault 0x02), debounced 500 ms.
+  Undervoltage is no longer an inverter fault, so it no longer opens the SCS relay (before this, the car could not precharge).
+  Brake light = filtered BPS ADC > 100 on pin 33 (MCLK2). R2D = BPS > 100 + fresh start press while TS is on.
+  Drive-enable and the current command go out on CAN every 20 ms from boot. Drive-enable is 0 until DRIVE.
+- **Static APPS mapping on the car:** serial console `a` starts it, sweep the pedals, `a` again prints
+  paste-ready VcuCal values. Not done on the car yet; the current values are from the PCB bench sweep.
+- **OPEN TODO:** `START_BTN_PIN` and `BUZZER_PIN` are still `-1` in `vcu_car/src/main.cpp`. Without the start pin
+  the car cannot reach DRIVE (torque stays 0). Also verify on the car that TS off shows `Flt 2`.
 - Host test (passes, 0 failures on 2026-12-15), run from `vcu_car`:
   `g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test`
 - Not yet built with PlatformIO for the Teensy, and not flashed.

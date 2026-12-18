@@ -19,14 +19,14 @@ static uint32_t run(DriveState &d, uint32_t t, uint32_t ms, DriveInputs in) {
 
 int main() {
     // ---------------- DriveState sequence ----------------
-    DriveInputs in{}; in.busV = 0; in.dtiFresh = true; in.brakePressed = false;
+    DriveInputs in{}; in.undervolt = true; in.dtiFresh = true; in.brakePressed = false;
     in.startPressed = false; in.fault = false;
     DriveState d; uint32_t t = 1000;
 
     t = run(d, t, 200, in);
-    CHECK(d.state() == DriveState::IDLE, "TS off -> IDLE");
+    CHECK(d.state() == DriveState::IDLE, "undervoltage (TS off) -> IDLE");
 
-    in.busV = 380; t = run(d, t, 300, in);
+    in.undervolt = false; t = run(d, t, 300, in);
     CHECK(d.state() == DriveState::IDLE, "TS on but not debounced yet (300 ms) -> still IDLE");
     t = run(d, t, 300, in);
     CHECK(d.state() == DriveState::TS_ON, "TS held 500+ ms -> TS_ON");
@@ -51,22 +51,25 @@ int main() {
     // back into DRIVE, then lose TS
     in.startPressed = true; t = run(d, t, 20, in); in.startPressed = false; t = run(d, t, 2100, in);
     CHECK(d.state() == DriveState::DRIVE, "second start sequence -> DRIVE");
-    in.busV = 10; t = run(d, t, 40, in);
-    CHECK(d.state() == DriveState::IDLE, "TS lost (bus 10 V) -> IDLE");
+    in.undervolt = true; t = run(d, t, 20, in);
+    CHECK(d.state() == DriveState::IDLE && !d.driveAllowed(), "undervoltage in DRIVE -> IDLE at once, torque off");
 
     // stale inverter feedback
-    in.busV = 380; in.brakePressed = false; t = run(d, t, 700, in);
+    in.undervolt = false; in.brakePressed = false; t = run(d, t, 700, in);
     CHECK(d.state() == DriveState::TS_ON, "TS back -> TS_ON");
     in.dtiFresh = false; t = run(d, t, 40, in);
     CHECK(d.state() == DriveState::IDLE, "stale inverter feedback -> IDLE");
 
-    // hysteresis band: 55 V holds whatever it had
-    DriveState h; in = DriveInputs{}; in.dtiFresh = true; t = 5000;
-    in.busV = 380; t = run(h, t, 700, in); in.busV = 55; t = run(h, t, 300, in);
-    CHECK(h.state() == DriveState::TS_ON, "bus in 50..60 V band holds TS_ON (no flap)");
+    // a brief undervoltage blip restarts the 500 ms TS debounce
+    DriveState h; in = DriveInputs{}; in.dtiFresh = true; in.undervolt = false; t = 5000;
+    t = run(h, t, 400, in); in.undervolt = true; t = run(h, t, 20, in); in.undervolt = false;
+    t = run(h, t, 400, in);
+    CHECK(h.state() == DriveState::IDLE, "undervoltage blip restarts TS debounce");
+    t = run(h, t, 200, in);
+    CHECK(h.state() == DriveState::TS_ON, "500 ms clean after blip -> TS_ON");
 
     // boot with start button HELD, TS already on: must not start
-    DriveState b; in = DriveInputs{}; in.dtiFresh = true; in.busV = 380;
+    DriveState b; in = DriveInputs{}; in.dtiFresh = true; in.undervolt = false;
     in.brakePressed = true; in.startPressed = true; t = 9000;
     t = run(b, t, 1500, in);
     CHECK(b.state() == DriveState::TS_ON, "reboot with TS on + button held -> TS_ON, never DRIVE");
@@ -91,16 +94,31 @@ int main() {
     step(full1, full2, 0, false, o);
     CHECK(o.torqueCmd == 0.0f, "leaving DRIVE cuts torque instantly");
 
-    VcuApp app2; // fresh: brake light hysteresis
+    VcuApp app2; // fresh: brake light = filtered BPS ADC > 100
     auto bl = [&](uint16_t bp) {
-        for (int i = 0; i < 40; i++) app2.sample(0, 0, bp);
+        for (int i = 0; i < 200; i++) app2.sample(0, 0, bp);   // let the EMA settle
         now += 20; VcuInputs vi{ now, now, dti, true }; VcuOutputs oo{}; app2.control(vi, oo); return oo; };
-    uint16_t bpsAt10 = (uint16_t)(VcuCal::BPS_PRESSED_ADC * 0.12), bpsAt8 = (uint16_t)(VcuCal::BPS_PRESSED_ADC * 0.08),
-             bpsAt3  = (uint16_t)(VcuCal::BPS_PRESSED_ADC * 0.03);
-    CHECK(!bl(0).brakeLight, "brake light off at rest");
-    CHECK(bl(bpsAt10).brakeLight, "brake light on at ~12 % pressure");
-    CHECK(bl(bpsAt8).brakeLight, "stays on at ~8 % (hysteresis band)");
-    CHECK(!bl(bpsAt3).brakeLight, "off again below 6 %");
+    CHECK(!bl(0).brakeLight,   "brake light off at rest (BPS 0)");
+    CHECK(!bl(95).brakeLight,  "off at BPS 95 (below 100)");
+    CHECK(bl(130).brakeLight,  "on at BPS 130 (above 100)");
+    CHECK(bl(3000).brakeLight, "on at hard braking");
+    CHECK(!bl(40).brakeLight,  "off again when released");
+    {   // brake light works with no TS, no CAN, no R2D
+        VcuApp a3; for (int i = 0; i < 200; i++) a3.sample(0, 0, 500);
+        VcuInputs vi{ now, 0, dti, false }; VcuOutputs oo{}; a3.control(vi, oo);
+        CHECK(oo.brakeLight && oo.canStale, "brake light on even with CAN stale + R2D not reached");
+    }
+
+    // ---------------- DTI undervoltage is TS-off, not a fault ----------------
+    {
+        VcuApp a4; DTI550_Data uv{}; uv.Actual_FaultCode = VcuCal::DTI_FAULT_UNDERVOLTAGE;
+        for (int i = 0; i < 40; i++) a4.sample(0, 0, 0);
+        VcuInputs vi{ now, now, uv, false }; VcuOutputs oo{}; a4.control(vi, oo);
+        CHECK(!oo.invFault, "undervoltage (TS off) does NOT count as inverter fault -> SCS stays closed");
+        DTI550_Data ot{}; ot.Actual_FaultCode = 0x05;
+        VcuInputs v2{ now, now, ot, true }; VcuOutputs o2{}; a4.control(v2, o2);
+        CHECK(o2.invFault && o2.torqueCmd == 0.0f, "any other fault code -> invFault, torque 0");
+    }
 
     printf("\n%s (%d failures)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;

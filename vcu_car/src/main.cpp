@@ -42,15 +42,13 @@ void DTI550_decode(const CAN_message_t &msg);
 #define BPS_PIN   A6         // BPS
 
 // ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
-// >>> SET THESE FROM THE VCU PCB SCHEMATIC. <<<  -1 = not assigned yet.
-// The harness lists them as connector pins ("VCU D2": pin 5 BUZZER, pin 6
-// BRAKE LIGHT, plus the START input) but not their Teensy GPIO numbers, so they
-// are deliberately NOT guessed here.
+// BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
+// START / BUZZER: >>> SET FROM THE VCU PCB SCHEMATIC. <<<  -1 = not assigned.
 // Safe default while unassigned: no start button -> the car can never reach
-// ready-to-drive, so torque stays at 0. The brake light / buzzer are simply off.
+// ready-to-drive, so torque stays at 0. The buzzer is simply off.
 #define START_BTN_PIN    -1   // start button input
 #define BUZZER_PIN       -1   // R2D buzzer output
-#define BRAKE_LIGHT_PIN  -1   // brake light output
+#define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
 // Polarity: VERIFY on the bench. Start button assumed to pull the pin LOW
 // (INPUT_PULLUP); buzzer / brake-light drivers assumed active HIGH.
 static const int START_PRESSED_LEVEL = LOW;
@@ -128,6 +126,28 @@ static OsMutex dtiMtx, canMtx, snapMtx;
 static volatile uint32_t dtiLastUpdateMs = 0;
 
 static DriveState drv;                      // start-up / ready-to-drive sequence
+
+// ===================== static APPS / BPS mapping (on the car) =====================
+/*
+ * Measures the pedal endpoints ON THE CAR, through the same filters the control
+ * law uses, and prints paste-ready VcuCal lines. Console 'a' starts, 'a' again
+ * finishes. Car must be static: it refuses to start in DRIVE, and while it runs
+ * ready-to-drive is blocked and torque / drive-enable are forced to 0.
+ */
+static volatile bool     calMode = false;
+static volatile uint16_t calLo[3], calHi[3];  // APPS1, APPS2, BPS (filtered ADC)
+static volatile uint16_t calNow[3];
+static void calReset() {
+    for (int i = 0; i < 3; i++) { calLo[i] = 0xFFFF; calHi[i] = 0; }
+}
+static inline void calSample(const VcuOutputs &o) {
+    uint16_t v[3] = { o.appsADC, o.apps2ADC, o.bpsADC };
+    for (int i = 0; i < 3; i++) {
+        calNow[i] = v[i];
+        if (v[i] < calLo[i]) calLo[i] = v[i];
+        if (v[i] > calHi[i]) calHi[i] = v[i];
+    }
+}
 
 struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; };
 static Snapshot      shared;                // Control -> Log / Telemetry
@@ -253,18 +273,20 @@ static void controlTask(void *) {
             uint32_t now = millis();
             DriveInputs di;
             di.nowMs        = now;
-            di.busV         = dtiCopy.Actual_InputVoltage;
+            di.undervolt    = (dtiCopy.Actual_FaultCode == VcuCal::DTI_FAULT_UNDERVOLTAGE);
             di.dtiFresh     = (dtiLastUpdateMs != 0) &&
                               ((uint32_t)(now - dtiLastUpdateMs) <= VcuCal::CAN_TIMEOUT_MS);
-            di.brakePressed = lastOut.brakePct > VcuCal::BRAKE_ACTUATED_PCT;
-            di.startPressed = readStart();
+            di.brakePressed = lastOut.bpsADC > VcuCal::BPS_ON_ADC;
+            di.startPressed = readStart() && !calMode;   // no R2D while mapping pedals
             di.fault        = lastOut.canStale || lastOut.invFault;
             drv.update(di);
+            bool allow = drv.driveAllowed() && !calMode;
 
-            VcuInputs  in{ now, dtiLastUpdateMs, dtiCopy, drv.driveAllowed() };
+            VcuInputs  in{ now, dtiLastUpdateMs, dtiCopy, allow };
             VcuOutputs out{};
             app.control(in, out);           // <-- identical call in both kernels
             lastOut = out;
+            if (calMode) calSample(out);
 
             // Hardware safety outputs first: open the SDC on a fault before (or
             // alongside) commanding zero torque over CAN.
@@ -275,8 +297,12 @@ static void controlTask(void *) {
             writeOut(BRAKE_LIGHT_PIN, out.brakeLight);
             writeOut(BUZZER_PIN,      drv.buzzer());
 
+            // Commands go out EVERY 20 ms from boot, in every state, so the
+            // inverter always sees a live VCU on CAN. Drive-enable is 0 (and the
+            // current command 0) until R2D completes; in DRIVE it is 1 and the
+            // pedal command follows, continuously.
             if (osMutexTake(&canMtx, 2)) {
-                Can2.write(dtiDriveEnable(drv.driveAllowed()));
+                Can2.write(dtiDriveEnable(allow));
                 Can2.write(out.sendBrake ? dtiScaled(PID_REL_BRAKE, out.brakePct)
                                          : dtiScaled(PID_REL_CURRENT, out.torqueCmd));
                 osMutexGive(&canMtx);
@@ -362,12 +388,64 @@ static void stackDump() {
     }
 }
 
+// Static pedal mapping: 'a' starts, 'a' again prints the result.
+static void calReport() {
+    static const char *nm[3] = { "APPS1 (A8)", "APPS2 (A7)", "BPS   (A6)" };
+    Serial.println(F("\n# ===== APPS / BPS mapping result (filtered ADC, 12-bit) ====="));
+    bool ok = true;
+    for (int i = 0; i < 3; i++) {
+        uint16_t lo = calLo[i] == 0xFFFF ? 0 : calLo[i], hi = calHi[i];
+        Serial.printf("#   %s  rest %4u   full %4u   span %4u\n", nm[i], lo, hi,
+                      hi > lo ? hi - lo : 0);
+        if (hi <= lo || hi - lo < 500) {
+            Serial.printf("#   !! %s barely moved: sweep it fully, or check wiring\n", nm[i]);
+            ok = false;
+        }
+        if (hi >= 4094) Serial.printf("#   !! %s hits the 4095 rail at full travel\n", nm[i]);
+    }
+    uint16_t bLo = calLo[2] == 0xFFFF ? 0 : calLo[2];
+    if (bLo >= VcuCal::BPS_ON_ADC)
+        Serial.printf("#   !! BPS rest %u >= BPS_ON_ADC %u: brake light would stay ON\n",
+                      bLo, (unsigned)VcuCal::BPS_ON_ADC);
+    if (!ok) { Serial.println(F("# mapping NOT valid, run it again ('a')")); return; }
+
+    // Suggested endpoints: 3 % of span inside each end, so a pedal at rest reads
+    // a solid 0 % and full travel reliably reaches 100 %.
+    auto lo = [](int i) { return (unsigned)(calLo[i] + (calHi[i] - calLo[i]) * 3 / 100); };
+    auto hi = [](int i) { return (unsigned)(calHi[i] - (calHi[i] - calLo[i]) * 3 / 100); };
+    Serial.println(F("# paste into VcuCal (lib/VcuApp/VcuApp.h), then rebuild + flash:"));
+    Serial.printf("    constexpr uint16_t APPS1_RELEASED_ADC  = %u;\n", lo(0));
+    Serial.printf("    constexpr uint16_t APPS1_PRESSED_ADC   = %u;\n", hi(0));
+    Serial.printf("    constexpr uint16_t APPS2_RELEASED_ADC  = %u;\n", lo(1));
+    Serial.printf("    constexpr uint16_t APPS2_PRESSED_ADC   = %u;\n", hi(1));
+    Serial.printf("    constexpr uint16_t BPS_PRESSED_ADC     = %u;\n", hi(2));
+    Serial.println(F("# =============================================================="));
+}
+static void calToggle() {
+    if (!calMode) {
+        if (drv.state() == DriveState::DRIVE) {
+            Serial.println(F("[cal] refused: car is in DRIVE. Leave DRIVE first."));
+            return;
+        }
+        calReset();
+        calMode = true;
+        Serial.println(F("[cal] APPS/BPS mapping ON - R2D blocked, torque 0."));
+        Serial.println(F("[cal] 1) pedals released 2 s  2) accelerator fully down/up x3"));
+        Serial.println(F("[cal] 3) brake firmly x3  4) press 'a' again for the result"));
+    } else {
+        calMode = false;
+        calReport();
+        Serial.println(F("[cal] mapping OFF"));
+    }
+}
+
 // Console: single non-blocking char selects the output mode.
 static void scopeConsole() {
     while (Serial.available()) {
         switch (Serial.read()) {
             case 'T': runSelfTest(); break;     // Phase-3 kernel-equivalence test
             case 'k': stackDump();   break;     // soak: stack high-water marks
+            case 'a': calToggle();   break;     // static APPS/BPS mapping on the car
             case 'c':                       // single-shot capture
                 scopeIdx = 0; scopeReady = false; scopeArmed = true;
                 Serial.println(F("[scope] capturing 1 s @ 1 kHz..."));
@@ -382,7 +460,7 @@ static void scopeConsole() {
                 Serial.println(F("[scope] telemetry"));
                 break;
             case 'h':
-                Serial.println(F("[scope] c=capture  l=live plot  x=stop  t=telemetry"));
+                Serial.println(F("[scope] c=capture  l=live plot  x=stop  t=telemetry  a=APPS mapping"));
                 break;
             default: break;
         }
@@ -414,6 +492,16 @@ static void telemetryTask(void *) {
             Serial.printf("%u\t%u\t%u\t%u\n",
                           liveRawA, liveFiltA, liveRawB, liveFiltB);
             osSleep(20);                    // ~50 Hz
+            continue;
+        }
+
+        // Mapping mode: show live value + min/max per channel, ~5 Hz.
+        if (calMode) {
+            Serial.printf("[cal] A1 %4u [%4u..%4u]  A2 %4u [%4u..%4u]  BPS %4u [%4u..%4u]\n",
+                calNow[0], calLo[0] == 0xFFFF ? 0 : calLo[0], calHi[0],
+                calNow[1], calLo[1] == 0xFFFF ? 0 : calLo[1], calHi[1],
+                calNow[2], calLo[2] == 0xFFFF ? 0 : calLo[2], calHi[2]);
+            osSleep(200);
             continue;
         }
 
@@ -498,8 +586,8 @@ void setup() {
     if (BRAKE_LIGHT_PIN >= 0) { pinMode(BRAKE_LIGHT_PIN, OUTPUT); writeOut(BRAKE_LIGHT_PIN, false); }
     if (START_BTN_PIN < 0)
         Serial.println("WARNING: START_BTN_PIN unassigned - ready-to-drive unreachable, torque stays 0");
-    if (BUZZER_PIN < 0 || BRAKE_LIGHT_PIN < 0)
-        Serial.println("WARNING: BUZZER_PIN / BRAKE_LIGHT_PIN unassigned - outputs disabled");
+    if (BUZZER_PIN < 0)
+        Serial.println("WARNING: BUZZER_PIN unassigned - R2D sound disabled");
     analogReadResolution(12);       // 12-bit (0..4095) to match the calibration
     analogReadAveraging(16);
 
