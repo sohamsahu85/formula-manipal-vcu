@@ -31,7 +31,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   IDLE -> TS_ON (bus > 60 V for 500 ms) -> BUZZER (brake + fresh start press, 2 s) -> DRIVE.
   Fault or stale CAN drops back to TS_ON; TS lost drops to IDLE. A reboot never re-arms DRIVE.
 - `VcuApp`: `VcuInputs.driveAllowed` (torque forced to 0 before the slew limiter),
-  brake light with hysteresis (on > 10 %, off < 6 %), `VcuOutputs.brakeLight`.
+  `VcuOutputs.brakeLight` (now a plain BPS ADC > 100 threshold, see update below).
 - `main.cpp`: DriveState wired into controlTask; `dtiDriveEnable(drv.driveAllowed())`;
   `relayStates()` is now the single source of truth for relay state (driver, SD log, telemetry);
   telemetry line shows the drive state and LIGHT.
@@ -45,9 +45,9 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   paste-ready VcuCal values. Not done on the car yet; the current values are from the PCB bench sweep.
 - **OPEN TODO:** `START_BTN_PIN` and `BUZZER_PIN` are still `-1` in `vcu_car/src/main.cpp`. Without the start pin
   the car cannot reach DRIVE (torque stays 0). Also verify on the car that TS off shows `Flt 2`.
-- Host test (passes, 0 failures on 2026-12-15), run from `vcu_car`:
+- Host test (30 checks pass, 2026-12-18), run from `vcu_car`:
   `g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test`
-- Not yet built with PlatformIO for the Teensy, and not flashed.
+- Teensy build OK (2026-12-18, PLATFORMIO_CORE_DIR=D:\platformio). Not flashed yet.
 
 ### 2. vcu_car/diagrams (untracked): power_architecture_v2.svg + collage images
 
