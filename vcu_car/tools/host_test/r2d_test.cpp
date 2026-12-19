@@ -88,9 +88,9 @@ int main() {
     for (int i = 0; i < 30; i++) step(full1, full2, 0, false, o);
     CHECK(o.torqueCmd == 0.0f && o.pedalPct > 90.0f, "full pedal, R2D not reached -> torque 0");
     step(full1, full2, 0, true, o);
-    CHECK(o.torqueCmd > 0.0f && o.torqueCmd <= 5.0f + 1e-3f, "entering DRIVE: torque ramps from 0 (<=5 %/step)");
+    CHECK(o.torqueCmd > 0.0f && o.torqueCmd <= VcuCal::APPS_MAX_RISE + 1e-3f, "entering DRIVE: torque ramps from 0 (<= APPS_MAX_RISE/step)");
     step(full1, full2, 0, true, o);
-    CHECK(o.torqueCmd > 5.0f && o.torqueCmd <= 10.0f + 1e-3f, "keeps ramping, no jump");
+    CHECK(o.torqueCmd > VcuCal::APPS_MAX_RISE && o.torqueCmd <= 2 * VcuCal::APPS_MAX_RISE + 1e-3f, "keeps ramping, no jump");
     step(full1, full2, 0, false, o);
     CHECK(o.torqueCmd == 0.0f, "leaving DRIVE cuts torque instantly");
 
@@ -98,7 +98,8 @@ int main() {
     for (int i = 0; i < 40; i++) step(full1, full2, 0, true, o);
     CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT - 0.01f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT + 0.01f,
           "full pedal settles at the torque cap, never above");
-    for (int i = 0; i < 60; i++) step(full1 / 2, full2 / 2, 0, true, o);
+    for (int i = 0; i < 60; i++) step((VcuCal::APPS1_RELEASED_ADC + full1) / 2,
+                                     (VcuCal::APPS2_RELEASED_ADC + full2) / 2, 0, true, o);
     CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT * 0.45f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.55f,
           "half pedal -> half of the cap (scaled, whole travel usable)");
 
@@ -146,16 +147,51 @@ int main() {
         CHECK(o2.invFault && o2.torqueCmd == 0.0f, "any other fault code -> invFault, torque 0");
     }
 
+    // ---------------- first-run limits ----------------
+    {
+        VcuApp q; VcuOutputs qo{}; DTI550_Data dd{};
+        uint16_t f1 = VcuCal::APPS1_PRESSED_ADC, f2 = VcuCal::APPS2_PRESSED_ADC;
+        auto run = [&](uint16_t a1, uint16_t a2, float erpm, int n) {
+            dd.Actual_ERPM = erpm;
+            for (int k = 0; k < n; k++) {
+                for (int i = 0; i < 20; i++) q.sample(a1, a2, 0);
+                now += 20; VcuInputs vi{ now, now, dd, true }; qo = VcuOutputs{}; q.control(vi, qo);
+            }
+        };
+        run(VcuCal::APPS1_RELEASED_ADC, VcuCal::APPS2_RELEASED_ADC, 0, 50);
+        CHECK(qo.pedalPct == 0 && qo.torqueCmd == 0, "APPS2 at its rest value (615) -> pedal 0 %, torque 0");
+        CHECK(qo.brakePct == 0 && !qo.sendBrake, "BPS at 0 -> brake 0 %, current command (not brake)");
+        run(f1, f2, 0, 100);
+        CHECK(qo.torqueCmd <= VcuCal::TORQUE_LIMIT_PCT + 0.01f, "full pedal never exceeds the torque cap");
+        run(f1, f2, VcuCal::MAX_ERPM * 0.9f, 1);
+        CHECK(qo.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.6f, "at 90 % of MAX_ERPM torque is tapered");
+        run(f1, f2, VcuCal::MAX_ERPM * 1.05f, 1);
+        CHECK(qo.torqueCmd == 0, "above MAX_ERPM -> torque 0");
+        run(f1, f2, -VcuCal::MAX_ERPM * 1.05f, 1);
+        CHECK(qo.torqueCmd == 0, "reverse ERPM counts too (abs)");
+    }
+    {   // BPS rest offset: ~398 at rest must NOT look like braking
+        VcuApp r; VcuOutputs ro{};
+        for (int i = 0; i < 200; i++) r.sample(0, VcuCal::APPS2_RELEASED_ADC, 398);
+        now += 20; VcuInputs vi{ now, now, dti, true }; r.control(vi, ro);
+        CHECK(ro.brakePct == 0 && !ro.sendBrake && !ro.bppcCut, "BPS 398 at rest -> brake 0 %, no brake cmd, no BPPC");
+    }
+
     // ---------------- APPS check bypass (test switch) ----------------
     {
         VcuApp bp; VcuOutputs bo{};
-        for (int k = 0; k < 10; k++) {                         // APPS1 at 50 %, APPS2 dead at 0
-            for (int i = 0; i < 20; i++) bp.sample(VcuCal::APPS1_PRESSED_ADC / 2, 0, 0);
+        // the chosen sensor at 50 %, the other one dead at 0
+        uint16_t a1 = VcuCal::APPS_BYPASS_SENSOR == 2 ? 0
+                    : (VcuCal::APPS1_RELEASED_ADC + VcuCal::APPS1_PRESSED_ADC) / 2;
+        uint16_t a2 = VcuCal::APPS_BYPASS_SENSOR == 2
+                    ? (VcuCal::APPS2_RELEASED_ADC + VcuCal::APPS2_PRESSED_ADC) / 2 : 0;
+        for (int k = 0; k < 10; k++) {
+            for (int i = 0; i < 20; i++) bp.sample(a1, a2, 0);
             now += 20; VcuInputs vi{ now, now, dti, true }; bo = VcuOutputs{}; bp.control(vi, bo);
         }
         if (VcuCal::APPS_CHECK_BYPASS) {
             CHECK(bo.appsImplausSeen && !bo.appsImplaus, "BYPASS: disagreement seen but no cut / relay");
-            CHECK(bo.pedalPct > 45 && bo.torqueCmd > 0, "BYPASS: pedal from APPS1 only, torque flows");
+            CHECK(bo.pedalPct > 45 && bo.torqueCmd > 0, "BYPASS: pedal from the chosen APPS only, torque flows");
         } else {
             CHECK(bo.appsImplaus && bo.torqueCmd == 0, "checks ON: disagreement cuts torque");
         }

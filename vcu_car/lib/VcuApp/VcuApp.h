@@ -33,9 +33,12 @@ namespace VcuCal {
     // dual-sensor cross-check is the main protection.
     constexpr uint16_t APPS1_RELEASED_ADC  = 0;      // A8 pedal up   (measured)
     constexpr uint16_t APPS1_PRESSED_ADC   = 3996;   // A8 pedal down (measured)
-    constexpr uint16_t APPS2_RELEASED_ADC  = 0;      // A7 pedal up   (measured)
+    constexpr uint16_t APPS2_RELEASED_ADC  = 615;    // A7 pedal up   (car, 2026-12-20)
     constexpr uint16_t APPS2_PRESSED_ADC   = 2587;   // A7 pedal down (measured)
     constexpr uint16_t BPS_PRESSED_ADC     = 3808;   // A6 full brake (measured)
+    // BPS reads ~398 at rest on the car (offset), so brake % counts from here.
+    // Without this the VCU saw ~10 % brake at rest -> brake command, no torque.
+    constexpr uint16_t BPS_RELEASED_ADC    = 400;
     // ^ these five are only the DEFAULTS. The live values come from the on-car
     //   pedal mapping (console 'a'), applied at once and saved to EEPROM.
 
@@ -48,7 +51,15 @@ namespace VcuCal {
     //                          / (motor torque at the DTI's configured max current)
     // >>> Set the DTI's max current in the DTI tool as well: that is the hard
     //     limit; this cap is the second layer. 30 % is a placeholder. <<<
-    constexpr float    TORQUE_LIMIT_PCT    = 30.0f;
+    constexpr float    TORQUE_LIMIT_PCT    = 10.0f;   // FIRST RUNS: very low
+
+    // ---- SPEED LIMIT (first runs): torque tapers to 0 between 80 % and 100 %
+    // of MAX_ERPM, so the car cannot keep accelerating at a low torque either.
+    // Uses the inverter's ERPM feedback (electrical RPM = motor RPM x pole pairs).
+    //   MAX_ERPM = target km/h / 3.6 / (pi x wheel dia m) x 60 x gear ratio x pole pairs
+    // >>> PLACEHOLDER - set from your motor pole pairs + final drive. Watch the
+    //     'erpm' value on telemetry on the first roll. 0 = limiter off. <<<
+    constexpr float    MAX_ERPM            = 3000.0f;
 
     // FSG T11.8: if the two sensors disagree by >10 pp of pedal travel for
     // >100 ms, motor power must be cut until plausibility returns.
@@ -60,10 +71,11 @@ namespace VcuCal {
     // the same pedal with identical lag).
     // !!! TEMPORARY TEST BYPASS - NOT RULES-LEGAL, MUST BE false FOR SCRUTINEERING !!!
     // true -> the T11.8 dual-APPS check no longer cuts torque or opens the APPS
-    // relay, and the pedal comes from APPS1 ONLY. BPPC, stale-CAN, inverter
+    // relay, and the pedal comes from ONE sensor (APPS_BYPASS_SENSOR). BPPC, stale-CAN, inverter
     // fault, R2D, torque cap and slew limit all stay active. The disagreement is
     // still computed and shown on telemetry ("IMPL*"), it just doesn't act.
     constexpr bool     APPS_CHECK_BYPASS   = true;
+    constexpr uint8_t  APPS_BYPASS_SENSOR  = 2;      // bypass: pedal from APPS 1 or 2
     constexpr float    APPS_IMPLAUS_PCT    = 10.0f;
     constexpr uint32_t APPS_IMPLAUS_MS     = 80;
     constexpr float    BRAKE_ACTUATED_PCT  = 10.0f;  // brake considered "on"
@@ -77,7 +89,8 @@ namespace VcuCal {
     // >>> Confirm during the static mapping on the car: BPS at rest must read
     //     clearly below this, or the brake light stays on. <<<
     constexpr uint16_t BPS_ON_ADC          = 400;
-    constexpr float    APPS_MAX_RISE       =  5.0f;  // %/tick rising slew limit
+    constexpr float    APPS_MAX_RISE       =  0.5f;  // %/tick rising slew (first runs: slow,
+                                                     //  0 -> 10 % cap takes 0.4 s)
     constexpr float    FILTER_ALPHA        =  0.10f; // EMA ~18 Hz at 1 kHz
     constexpr uint32_t CAN_TIMEOUT_MS      = 200;    // stale inverter feedback
 

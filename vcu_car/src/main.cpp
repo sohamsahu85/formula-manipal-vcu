@@ -597,7 +597,7 @@ static void telemetryTask(void *) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
             Serial.printf("[mini] %s%s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
-                          "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
+                          "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f erpm %.0f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
                 VcuCal::APPS_CHECK_BYPASS ? (R2D_BENCH_TEST ? "!APPS-BYPASS! !BENCH-NO-DRIVE! " : "!APPS-BYPASS! ")
                                           : (R2D_BENCH_TEST ? "!BENCH-NO-DRIVE! " : ""),
@@ -607,7 +607,7 @@ static void telemetryTask(void *) {
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
                 s.out.bppcCut ? "CUT" : "ok", s.out.canStale, s.out.invFault,
                 scsOpen ? "OPEN" : "run", appsOpen ? "OPEN" : "run",
-                s.out.torqueCmd, s.dti.Actual_InputVoltage,
+                s.out.torqueCmd, s.dti.Actual_ERPM, s.dti.Actual_InputVoltage,
                 s.dti.Actual_FaultCode,
                 (unsigned long)hz, (unsigned long)tps, (unsigned long)mps);
         }

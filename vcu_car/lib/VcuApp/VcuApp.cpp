@@ -57,12 +57,13 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     out.appsImplaus     = implausLatched_ && !VcuCal::APPS_CHECK_BYPASS;
 
     // Commanded pedal = the lower of the two (conservative when they agree).
-    // TEST BYPASS: APPS1 only, so one bad sensor can't hold the pedal at 0.
-    float apps = VcuCal::APPS_CHECK_BYPASS ? out.apps1Pct
+    // TEST BYPASS: one sensor only, so the other (bad) one can't hold it at 0.
+    float apps = VcuCal::APPS_CHECK_BYPASS
+               ? (VcuCal::APPS_BYPASS_SENSOR == 2 ? out.apps2Pct : out.apps1Pct)
                : ((out.apps1Pct < out.apps2Pct) ? out.apps1Pct : out.apps2Pct);
     out.pedalPct = apps;                          // pre-cut value, for logging
 
-    out.brakePct = clampf((float)mapInt(out.bpsADC, 0, cal_.bpsHi, 0, 100),
+    out.brakePct = clampf((float)mapInt(out.bpsADC, VcuCal::BPS_RELEASED_ADC, cal_.bpsHi, 0, 100),
                           0.0f, 100.0f);
 
     // ---- brake light: simple threshold on the filtered BPS ADC ----
@@ -93,6 +94,13 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     // ---- torque cap (transmission): scale, don't clip, so the whole pedal
     // travel stays usable. Before the slew limiter, so the ramp acts on it too.
     apps *= VcuCal::TORQUE_LIMIT_PCT / 100.0f;
+
+    // ---- speed limit: taper torque to 0 from 80 % to 100 % of MAX_ERPM ----
+    if (VcuCal::MAX_ERPM > 0.0f) {
+        float erpm = in.dti.Actual_ERPM < 0 ? -in.dti.Actual_ERPM : in.dti.Actual_ERPM;
+        float k = (VcuCal::MAX_ERPM - erpm) / (0.2f * VcuCal::MAX_ERPM);
+        apps *= clampf(k, 0.0f, 1.0f);
+    }
 
     // ---- rising slew limit; a cut passes straight through (safe direction) ----
     float d = apps - appsCmdPrev_;
