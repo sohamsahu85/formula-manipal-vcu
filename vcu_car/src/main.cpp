@@ -62,6 +62,15 @@ static inline bool readStartRaw() {
 // contact bounce or a noise spike on the harness never counts as a press.
 // Starts "pressed" so a button held through boot is ignored until released.
 static const uint8_t START_DEBOUNCE = 3;
+
+// !!! BENCH TEST SWITCH - start button + buzzer only, NO DRIVING !!!
+// true -> the start sequence ignores the TS / undervoltage, CAN-stale and
+// inverter-fault conditions (so it runs with no inverter or HV), and
+// drive-enable + torque are FORCED to 0 in every state, even DRIVE.
+// Sequence on the bench: brake (BPS > threshold) + start -> buzzer 2 s -> DRIVE
+// shown on telemetry, but the inverter is never enabled.
+// Set false for the real car (undervoltage TS check + drive-enable come back).
+static const bool R2D_BENCH_TEST = true;
 static bool readStart() {
     static bool    stable = true;
     static uint8_t count  = 0;
@@ -323,14 +332,16 @@ static void controlTask(void *) {
             uint32_t now = millis();
             DriveInputs di;
             di.nowMs        = now;
-            di.undervolt    = (dtiCopy.Actual_FaultCode == VcuCal::DTI_FAULT_UNDERVOLTAGE);
-            di.dtiFresh     = (dtiLastUpdateMs != 0) &&
-                              ((uint32_t)(now - dtiLastUpdateMs) <= VcuCal::CAN_TIMEOUT_MS);
+            di.undervolt    = !R2D_BENCH_TEST &&
+                              (dtiCopy.Actual_FaultCode == VcuCal::DTI_FAULT_UNDERVOLTAGE);
+            di.dtiFresh     = R2D_BENCH_TEST ||
+                              ((dtiLastUpdateMs != 0) &&
+                               ((uint32_t)(now - dtiLastUpdateMs) <= VcuCal::CAN_TIMEOUT_MS));
             di.brakePressed = lastOut.bpsADC > VcuCal::BPS_ON_ADC;
             di.startPressed = readStart() && !calMode;   // no R2D while mapping pedals
-            di.fault        = lastOut.canStale || lastOut.invFault;
+            di.fault        = !R2D_BENCH_TEST && (lastOut.canStale || lastOut.invFault);
             drv.update(di);
-            bool allow = drv.driveAllowed() && !calMode;
+            bool allow = !R2D_BENCH_TEST && drv.driveAllowed() && !calMode;  // bench: never
 
             VcuInputs  in{ now, dtiLastUpdateMs, dtiCopy, allow };
             VcuOutputs out{};
@@ -588,7 +599,8 @@ static void telemetryTask(void *) {
             Serial.printf("[mini] %s%s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
-                VcuCal::APPS_CHECK_BYPASS ? "!APPS-BYPASS! " : "",
+                VcuCal::APPS_CHECK_BYPASS ? (R2D_BENCH_TEST ? "!APPS-BYPASS! !BENCH-NO-DRIVE! " : "!APPS-BYPASS! ")
+                                          : (R2D_BENCH_TEST ? "!BENCH-NO-DRIVE! " : ""),
                 DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, s.startPin == 9 ? "n/a" : (s.startPin ? "HIGH" : "LOW"),
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : (s.out.appsImplausSeen ? "IMPL*" : "ok  "),
@@ -679,6 +691,8 @@ void setup() {
     osCreateTask(logTask,       "LOG",   2, nullptr);
     osCreateTask(telemetryTask, "TELEM", 1, nullptr);
 
+    if (R2D_BENCH_TEST)
+        Serial.println("!!! R2D_BENCH_TEST = true - no TS/undervoltage check, drive-enable FORCED 0 (buzzer + start test only) !!!");
     if (VcuCal::APPS_CHECK_BYPASS) {
         Serial.println("!!! WARNING: APPS_CHECK_BYPASS = true - T11.8 dual-APPS check OFF, pedal = APPS1 only !!!");
         Serial.println("!!! Test use only. Set it false in VcuApp.h before running for real / scrutineering. !!!");

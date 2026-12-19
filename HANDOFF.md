@@ -48,6 +48,9 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   Also set the DTI max current in the DTI tool (hard limit). The cap is a % of that DTI max current.
 - **Start button = A10 (pin 24)**, to GND, internal pullup, pressed = LOW, 60 ms debounce.
   The telemetry line always shows `START 0/1(A10=HIGH|LOW)`: debounced state + raw level (HIGH = released, LOW = pressed). Pin is 3.3 V only.
+- **!! R2D_BENCH_TEST IS ON (2026-12-20) !!** in `vcu_car/src/main.cpp`: no TS/undervoltage/CAN/inverter check in
+  the start sequence, drive-enable and torque forced to 0 in every state. For testing start button + buzzer only.
+  **Set it false to drive.** Telemetry prints `!BENCH-NO-DRIVE!`.
 - **!! APPS CHECK BYPASS IS ON (2026-12-20) !!** `VcuCal::APPS_CHECK_BYPASS = true` in `VcuApp.h`: the T11.8
   dual-APPS check does not cut torque or open the APPS relay, and the pedal = APPS1 only. Test use only.
   **Set it false before real running / scrutineering.** Boot and telemetry print `!APPS-BYPASS!`.
