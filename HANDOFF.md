@@ -46,8 +46,10 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   `p` shows the live map, `z` resets to the firmware defaults. No reflash needed.
 - **Torque cap:** `VcuCal::TORQUE_LIMIT_PCT` (placeholder 30 %) scales the whole pedal onto 0..cap.
   Also set the DTI max current in the DTI tool (hard limit). The cap is a % of that DTI max current.
-- **OPEN TODO:** `START_BTN_PIN` and `BUZZER_PIN` are still `-1` in `vcu_car/src/main.cpp`. Without the start pin
-  the car cannot reach DRIVE (torque stays 0). Also verify on the car that TS off shows `Flt 2`.
+- **Start button = A10 (pin 24)**, to GND, internal pullup, pressed = LOW, 60 ms debounce.
+  The telemetry line shows ` START` while it is pressed (check the wiring on the bench). Pin is 3.3 V only.
+- **OPEN TODO:** `BUZZER_PIN` is still `-1` (the R2D sound is silent; FS requires it). Set `TORQUE_LIMIT_PCT`
+  from the transmission rating. Verify on the car that TS off shows `Flt 2`.
 - Host test (37 checks pass, 2026-12-19), run from `vcu_car`:
   `g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test`
 - Teensy build OK (2026-12-18, PLATFORMIO_CORE_DIR=D:\platformio). Not flashed yet.

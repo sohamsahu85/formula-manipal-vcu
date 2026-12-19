@@ -44,18 +44,31 @@ void DTI550_decode(const CAN_message_t &msg);
 
 // ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
 // BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
-// START / BUZZER: >>> SET FROM THE VCU PCB SCHEMATIC. <<<  -1 = not assigned.
-// Safe default while unassigned: no start button -> the car can never reach
-// ready-to-drive, so torque stays at 0. The buzzer is simply off.
-#define START_BTN_PIN    -1   // start button input
+// START: A10 (Teensy pin 24). Button between the pin and GND, internal pullup,
+//   pressed = LOW. The pin is 3.3 V only: NEVER feed it 12 V directly.
+// BUZZER: >>> SET FROM THE VCU PCB SCHEMATIC. <<<  -1 = not assigned (silent).
+#define START_BTN_PIN    A10  // start button input (pin 24)
 #define BUZZER_PIN       -1   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
 // Polarity: VERIFY on the bench. Start button assumed to pull the pin LOW
 // (INPUT_PULLUP); buzzer / brake-light drivers assumed active HIGH.
 static const int START_PRESSED_LEVEL = LOW;
 static const int OUT_ON_LEVEL        = HIGH;
-static inline bool readStart() {
+static inline bool readStartRaw() {
     return START_BTN_PIN >= 0 && digitalRead(START_BTN_PIN) == START_PRESSED_LEVEL;
+}
+// Debounced start button, called once per 50 Hz command cycle: the state only
+// changes after START_DEBOUNCE identical reads in a row (3 x 20 ms = 60 ms), so
+// contact bounce or a noise spike on the harness never counts as a press.
+// Starts "pressed" so a button held through boot is ignored until released.
+static const uint8_t START_DEBOUNCE = 3;
+static bool readStart() {
+    static bool    stable = true;
+    static uint8_t count  = 0;
+    bool raw = readStartRaw();
+    if (raw == stable) { count = 0; return stable; }
+    if (++count >= START_DEBOUNCE) { stable = raw; count = 0; }
+    return stable;
 }
 static inline void writeOut(int pin, bool on) {
     if (pin >= 0) digitalWriteFast(pin, on ? OUT_ON_LEVEL : !OUT_ON_LEVEL);
@@ -180,7 +193,7 @@ static inline void calSample(const VcuOutputs &o) {
     }
 }
 
-struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; };
+struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; };
 static Snapshot      shared;                // Control -> Log / Telemetry
 static volatile bool sharedFresh = false;   // set by Control, cleared by Log
 
@@ -347,7 +360,7 @@ static void controlTask(void *) {
 
             // hand off to the low-priority tasks; skip if busy (never block)
             if (osMutexTake(&snapMtx, 0)) {
-                shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state() };
+                shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state(), di.startPressed };
                 sharedFresh = true;
                 osMutexGive(&snapMtx);
             }
@@ -571,10 +584,10 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            Serial.printf("[mini] %s%s A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
-                DriveState::name((DriveState::State)s.drv),
+                DriveState::name((DriveState::State)s.drv), s.start ? " START" : "",
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : "ok  ",
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
