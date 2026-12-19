@@ -636,6 +636,11 @@ void setup() {
     // to SAFE (SDC open / shutdown) the moment we have control of the pins.
     pinMode(APPS_RLY_PIN, OUTPUT); digitalWriteFast(APPS_RLY_PIN, RELAY_SAFE_LEVEL);
     pinMode(SCS_RLY_PIN,  OUTPUT); digitalWriteFast(SCS_RLY_PIN,  RELAY_SAFE_LEVEL);
+    // Buzzer and brake light OFF (LOW) straight away too, so they don't float
+    // while we wait for USB serial below. (Before setup() runs at all the pins
+    // are high-impedance: a pulldown on each driver gate keeps them off then.)
+    if (BUZZER_PIN      >= 0) { pinMode(BUZZER_PIN, OUTPUT);      writeOut(BUZZER_PIN, false); }
+    if (BRAKE_LIGHT_PIN >= 0) { pinMode(BRAKE_LIGHT_PIN, OUTPUT); writeOut(BRAKE_LIGHT_PIN, false); }
 
     Serial.begin(115200);
     while (!Serial && millis() < 2000) {}
@@ -644,8 +649,6 @@ void setup() {
     pinMode(APPS2_PIN, INPUT);
     pinMode(BPS_PIN,   INPUT);
     if (START_BTN_PIN   >= 0) pinMode(START_BTN_PIN, INPUT_PULLUP);
-    if (BUZZER_PIN      >= 0) { pinMode(BUZZER_PIN, OUTPUT);      writeOut(BUZZER_PIN, false); }
-    if (BRAKE_LIGHT_PIN >= 0) { pinMode(BRAKE_LIGHT_PIN, OUTPUT); writeOut(BRAKE_LIGHT_PIN, false); }
     if (START_BTN_PIN < 0)
         Serial.println("WARNING: START_BTN_PIN unassigned - ready-to-drive unreachable, torque stays 0");
     if (BUZZER_PIN < 0)
