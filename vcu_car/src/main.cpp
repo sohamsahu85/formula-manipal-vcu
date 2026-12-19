@@ -202,7 +202,8 @@ static inline void calSample(const VcuOutputs &o) {
     }
 }
 
-struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; uint8_t startPin; };
+struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; uint8_t startPin;
+                  bool den; bool denOk; bool buz; };  // drive-enable value sent, CAN write ok, buzzer pin
 static Snapshot      shared;                // Control -> Log / Telemetry
 static volatile bool sharedFresh = false;   // set by Control, cleared by Log
 
@@ -362,8 +363,9 @@ static void controlTask(void *) {
             // inverter always sees a live VCU on CAN. Drive-enable is 0 (and the
             // current command 0) until R2D completes; in DRIVE it is 1 and the
             // pedal command follows, continuously.
+            bool denOk = false;                 // did the drive-enable frame go out?
             if (osMutexTake(&canMtx, 2)) {
-                Can2.write(dtiDriveEnable(allow));
+                denOk = Can2.write(dtiDriveEnable(allow)) > 0;
                 Can2.write(out.sendBrake ? dtiScaled(PID_REL_BRAKE, out.brakePct)
                                          : dtiScaled(PID_REL_CURRENT, out.torqueCmd));
                 osMutexGive(&canMtx);
@@ -372,7 +374,8 @@ static void controlTask(void *) {
             // hand off to the low-priority tasks; skip if busy (never block)
             if (osMutexTake(&snapMtx, 0)) {
                 shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state(), di.startPressed,
-                                   (uint8_t)(START_BTN_PIN >= 0 ? digitalRead(START_BTN_PIN) : 9) };
+                                   (uint8_t)(START_BTN_PIN >= 0 ? digitalRead(START_BTN_PIN) : 9),
+                                   allow, denOk, drv.buzzer() };
                 sharedFresh = true;
                 osMutexGive(&snapMtx);
             }
@@ -597,7 +600,7 @@ static void telemetryTask(void *) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
             Serial.printf("[mini] %s%s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
-                          "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f erpm %.0f Vin %.1f Flt %u | "
+                          "stale %d inv %d | RLY scs:%s apps:%s | DEN %d(%s) BUZ %d | trq %.1f erpm %.0f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
                 VcuCal::APPS_CHECK_BYPASS ? (R2D_BENCH_TEST ? "!APPS-BYPASS! !BENCH-NO-DRIVE! " : "!APPS-BYPASS! ")
                                           : (R2D_BENCH_TEST ? "!BENCH-NO-DRIVE! " : ""),
@@ -607,6 +610,7 @@ static void telemetryTask(void *) {
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
                 s.out.bppcCut ? "CUT" : "ok", s.out.canStale, s.out.invFault,
                 scsOpen ? "OPEN" : "run", appsOpen ? "OPEN" : "run",
+                s.den ? 1 : 0, s.denOk ? "sent" : "TXFAIL", s.buz ? 1 : 0,
                 s.out.torqueCmd, s.dti.Actual_ERPM, s.dti.Actual_InputVoltage,
                 s.dti.Actual_FaultCode,
                 (unsigned long)hz, (unsigned long)tps, (unsigned long)mps);
