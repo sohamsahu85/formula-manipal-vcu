@@ -585,12 +585,13 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            Serial.printf("[mini] %s%s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
+                VcuCal::APPS_CHECK_BYPASS ? "!APPS-BYPASS! " : "",
                 DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, s.startPin == 9 ? "n/a" : (s.startPin ? "HIGH" : "LOW"),
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
-                s.out.appsImplaus ? "IMPL" : "ok  ",
+                s.out.appsImplaus ? "IMPL" : (s.out.appsImplausSeen ? "IMPL*" : "ok  "),
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
                 s.out.bppcCut ? "CUT" : "ok", s.out.canStale, s.out.invFault,
                 scsOpen ? "OPEN" : "run", appsOpen ? "OPEN" : "run",
@@ -678,6 +679,10 @@ void setup() {
     osCreateTask(logTask,       "LOG",   2, nullptr);
     osCreateTask(telemetryTask, "TELEM", 1, nullptr);
 
+    if (VcuCal::APPS_CHECK_BYPASS) {
+        Serial.println("!!! WARNING: APPS_CHECK_BYPASS = true - T11.8 dual-APPS check OFF, pedal = APPS1 only !!!");
+        Serial.println("!!! Test use only. Set it false in VcuApp.h before running for real / scrutineering. !!!");
+    }
     Serial.println("VCU on miniOS - starting scheduler");
     osStart(1000);                          // 1 ms tick; never returns
 }

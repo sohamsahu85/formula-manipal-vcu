@@ -58,6 +58,12 @@ namespace VcuCal {
     // MEDIAN signal (see control()), so this is safe -- a legitimate transient
     // never makes the two median-filtered sensors disagree >10 pp (they track
     // the same pedal with identical lag).
+    // !!! TEMPORARY TEST BYPASS - NOT RULES-LEGAL, MUST BE false FOR SCRUTINEERING !!!
+    // true -> the T11.8 dual-APPS check no longer cuts torque or opens the APPS
+    // relay, and the pedal comes from APPS1 ONLY. BPPC, stale-CAN, inverter
+    // fault, R2D, torque cap and slew limit all stay active. The disagreement is
+    // still computed and shown on telemetry ("IMPL*"), it just doesn't act.
+    constexpr bool     APPS_CHECK_BYPASS   = true;
     constexpr float    APPS_IMPLAUS_PCT    = 10.0f;
     constexpr uint32_t APPS_IMPLAUS_MS     = 80;
     constexpr float    BRAKE_ACTUATED_PCT  = 10.0f;  // brake considered "on"
@@ -111,7 +117,8 @@ struct VcuOutputs {
     float    brakePct;
     float    torqueCmd;            // final command AFTER cuts + slew limit
     bool     bppcCut, canStale, invFault;  // invFault excludes undervoltage (= TS off)
-    bool     appsImplaus;          // T11.8: the two APPS disagree (latched)
+    bool     appsImplaus;          // T11.8: the two APPS disagree (latched) -> cut + APPS relay
+    bool     appsImplausSeen;      // disagreement detected (even when bypassed)
     bool     sendBrake;            // true -> adapter sends brake, else current
     bool     brakeLight;           // bpsADC > BPS_ON_ADC -> drive the light
 };

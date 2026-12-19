@@ -146,6 +146,21 @@ int main() {
         CHECK(o2.invFault && o2.torqueCmd == 0.0f, "any other fault code -> invFault, torque 0");
     }
 
+    // ---------------- APPS check bypass (test switch) ----------------
+    {
+        VcuApp bp; VcuOutputs bo{};
+        for (int k = 0; k < 10; k++) {                         // APPS1 at 50 %, APPS2 dead at 0
+            for (int i = 0; i < 20; i++) bp.sample(VcuCal::APPS1_PRESSED_ADC / 2, 0, 0);
+            now += 20; VcuInputs vi{ now, now, dti, true }; bo = VcuOutputs{}; bp.control(vi, bo);
+        }
+        if (VcuCal::APPS_CHECK_BYPASS) {
+            CHECK(bo.appsImplausSeen && !bo.appsImplaus, "BYPASS: disagreement seen but no cut / relay");
+            CHECK(bo.pedalPct > 45 && bo.torqueCmd > 0, "BYPASS: pedal from APPS1 only, torque flows");
+        } else {
+            CHECK(bo.appsImplaus && bo.torqueCmd == 0, "checks ON: disagreement cuts torque");
+        }
+    }
+
     printf("\n%s (%d failures)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;
 }

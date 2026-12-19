@@ -53,10 +53,13 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
         implausSince_    = 0;                                      // plausible again
         implausLatched_  = false;                                 // power may resume
     }
-    out.appsImplaus = implausLatched_;
+    out.appsImplausSeen = implausLatched_;                         // always reported
+    out.appsImplaus     = implausLatched_ && !VcuCal::APPS_CHECK_BYPASS;
 
     // Commanded pedal = the lower of the two (conservative when they agree).
-    float apps = (out.apps1Pct < out.apps2Pct) ? out.apps1Pct : out.apps2Pct;
+    // TEST BYPASS: APPS1 only, so one bad sensor can't hold the pedal at 0.
+    float apps = VcuCal::APPS_CHECK_BYPASS ? out.apps1Pct
+               : ((out.apps1Pct < out.apps2Pct) ? out.apps1Pct : out.apps2Pct);
     out.pedalPct = apps;                          // pre-cut value, for logging
 
     out.brakePct = clampf((float)mapInt(out.bpsADC, 0, cal_.bpsHi, 0, 100),
