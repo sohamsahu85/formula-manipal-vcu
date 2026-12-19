@@ -585,10 +585,10 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s START %d(pin %u) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            Serial.printf("[mini] %s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
-                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, (unsigned)s.startPin,
+                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, s.startPin == 9 ? "n/a" : (s.startPin ? "HIGH" : "LOW"),
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : "ok  ",
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
