@@ -70,7 +70,7 @@ static const uint8_t START_DEBOUNCE = 3;
 // Sequence on the bench: brake (BPS > threshold) + start -> buzzer 2 s -> DRIVE
 // shown on telemetry, but the inverter is never enabled.
 // Set false for the real car (undervoltage TS check + drive-enable come back).
-static const bool R2D_BENCH_TEST = true;
+static const bool R2D_BENCH_TEST = false;
 static bool readStart() {
     static bool    stable = true;
     static uint8_t count  = 0;
