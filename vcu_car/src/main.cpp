@@ -24,6 +24,7 @@
 
 #include <Arduino.h>
 #include <FlexCAN_T4.h>
+#include <EEPROM.h>
 #include "miniOS.h"
 #include "DTI550.h"
 #include "VcuApp.h"
@@ -135,6 +136,36 @@ static DriveState drv;                      // start-up / ready-to-drive sequenc
  * ready-to-drive is blocked and torque / drive-enable are forced to 0.
  */
 static volatile bool     calMode = false;
+// A finished mapping is handed to the control task, which applies it at the
+// start of its next 50 Hz cycle (VcuApp is only ever touched by that task).
+static PedalCal          pendingCal;
+static volatile bool     pendingCalReady = false;
+
+// EEPROM record, so the mapping survives a power cycle. Magic + version +
+// checksum: anything else on boot -> the compiled-in defaults are used.
+static const int      CAL_EE_ADDR  = 0;
+static const uint32_t CAL_EE_MAGIC = 0x4C414350;    // "PCAL"
+struct CalRecord { uint32_t magic; uint16_t version; PedalCal cal; uint16_t sum; };
+static uint16_t calSum(const PedalCal &c) {
+    const uint8_t *b = (const uint8_t *)&c; uint16_t s = 0x5A5A;
+    for (size_t i = 0; i < sizeof c; i++) s = (uint16_t)((s << 1 | s >> 15) ^ b[i]);
+    return s;
+}
+static void calSave(const PedalCal &c) {        // telemetry task, car static
+    CalRecord r{ CAL_EE_MAGIC, 1, c, calSum(c) };
+    EEPROM.put(CAL_EE_ADDR, r);
+}
+static bool calLoad(PedalCal &c) {
+    CalRecord r; EEPROM.get(CAL_EE_ADDR, r);
+    if (r.magic != CAL_EE_MAGIC || r.version != 1 || r.sum != calSum(r.cal)) return false;
+    if (!VcuApp::pedalCalValid(r.cal)) return false;
+    c = r.cal; return true;
+}
+static void calPrint(const char *tag, const PedalCal &c) {
+    Serial.printf("%s APPS1 %u..%u  APPS2 %u..%u  BPS 0..%u  | torque cap %.0f %%\n", tag,
+                  c.apps1Lo, c.apps1Hi, c.apps2Lo, c.apps2Hi, c.bpsHi,
+                  (double)VcuCal::TORQUE_LIMIT_PCT);
+}
 static volatile uint16_t calLo[3], calHi[3];  // APPS1, APPS2, BPS (filtered ADC)
 static volatile uint16_t calNow[3];
 static void calReset() {
@@ -262,6 +293,12 @@ static void controlTask(void *) {
         // --- 50 Hz: the control decision ---
         if (++div >= CMD_DIVIDER) {
             div = 0;
+
+            // apply a freshly finished pedal mapping (never while in DRIVE)
+            if (pendingCalReady && drv.state() != DriveState::DRIVE) {
+                app.setPedalCal(pendingCal);
+                pendingCalReady = false;
+            }
 
             // best-effort: keep the previous copy rather than stall the safety path
             if (osMutexTake(&dtiMtx, 1)) { dtiCopy = dti550; osMutexGive(&dtiMtx); }
@@ -407,18 +444,21 @@ static void calReport() {
     if (bLo >= VcuCal::BPS_ON_ADC)
         Serial.printf("#   !! BPS rest %u >= BPS_ON_ADC %u: brake light would stay ON\n",
                       bLo, (unsigned)VcuCal::BPS_ON_ADC);
-    if (!ok) { Serial.println(F("# mapping NOT valid, run it again ('a')")); return; }
+    if (!ok) { Serial.println(F("# mapping NOT valid - old mapping kept. Run it again ('a')")); return; }
 
-    // Suggested endpoints: 3 % of span inside each end, so a pedal at rest reads
-    // a solid 0 % and full travel reliably reaches 100 %.
-    auto lo = [](int i) { return (unsigned)(calLo[i] + (calHi[i] - calLo[i]) * 3 / 100); };
-    auto hi = [](int i) { return (unsigned)(calHi[i] - (calHi[i] - calLo[i]) * 3 / 100); };
-    Serial.println(F("# paste into VcuCal (lib/VcuApp/VcuApp.h), then rebuild + flash:"));
-    Serial.printf("    constexpr uint16_t APPS1_RELEASED_ADC  = %u;\n", lo(0));
-    Serial.printf("    constexpr uint16_t APPS1_PRESSED_ADC   = %u;\n", hi(0));
-    Serial.printf("    constexpr uint16_t APPS2_RELEASED_ADC  = %u;\n", lo(1));
-    Serial.printf("    constexpr uint16_t APPS2_PRESSED_ADC   = %u;\n", hi(1));
-    Serial.printf("    constexpr uint16_t BPS_PRESSED_ADC     = %u;\n", hi(2));
+    // Endpoints 3 % of span inside each end, so a pedal at rest reads a solid
+    // 0 % and full travel reliably reaches 100 %.
+    auto lo = [](int i) { return (uint16_t)(calLo[i] + (calHi[i] - calLo[i]) * 3 / 100); };
+    auto hi = [](int i) { return (uint16_t)(calHi[i] - (calHi[i] - calLo[i]) * 3 / 100); };
+    PedalCal c{ lo(0), hi(0), lo(1), hi(1), hi(2) };
+    if (!VcuApp::pedalCalValid(c)) {
+        Serial.println(F("# mapping failed the sanity check - old mapping kept"));
+        return;
+    }
+    pendingCal = c; pendingCalReady = true;     // control task applies it next cycle
+    calSave(c);                                 // and it survives a power cycle
+    calPrint("# APPLIED + saved:", c);
+    Serial.println(F("# (to make it the firmware default too, copy into VcuCal)"));
     Serial.println(F("# =============================================================="));
 }
 static void calToggle() {
@@ -446,6 +486,15 @@ static void scopeConsole() {
             case 'T': runSelfTest(); break;     // Phase-3 kernel-equivalence test
             case 'k': stackDump();   break;     // soak: stack high-water marks
             case 'a': calToggle();   break;     // static APPS/BPS mapping on the car
+            case 'z':                           // forget the saved mapping
+                if (drv.state() == DriveState::DRIVE) {
+                    Serial.println(F("[cal] refused: car is in DRIVE")); break;
+                }
+                pendingCal = PEDAL_CAL_DEFAULT; pendingCalReady = true;
+                { CalRecord r{}; EEPROM.put(CAL_EE_ADDR, r); }
+                calPrint("[cal] reset to firmware defaults:", PEDAL_CAL_DEFAULT);
+                break;
+            case 'p': calPrint("[cal] live:", app.pedalCal()); break;
             case 'c':                       // single-shot capture
                 scopeIdx = 0; scopeReady = false; scopeArmed = true;
                 Serial.println(F("[scope] capturing 1 s @ 1 kHz..."));
@@ -460,7 +509,7 @@ static void scopeConsole() {
                 Serial.println(F("[scope] telemetry"));
                 break;
             case 'h':
-                Serial.println(F("[scope] c=capture  l=live plot  x=stop  t=telemetry  a=APPS mapping"));
+                Serial.println(F("[scope] c=capture  l=live plot  x=stop  t=telemetry  a=pedal mapping  p=show mapping  z=reset mapping"));
                 break;
             default: break;
         }
@@ -594,6 +643,13 @@ void setup() {
     Can2.begin();
     Can2.setBaudRate(500000);
     logger.begin("minilog");
+
+    // Pedal mapping: the one saved on the car if valid, else firmware defaults.
+    {
+        PedalCal c;
+        if (calLoad(c)) { app.setPedalCal(c); calPrint("Pedal map (EEPROM):", c); }
+        else            { calPrint("Pedal map (DEFAULTS - run 'a' on the car):", PEDAL_CAL_DEFAULT); }
+    }
 
     osMutexInit(&dtiMtx);
     osMutexInit(&canMtx);

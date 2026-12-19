@@ -41,11 +41,14 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   Undervoltage is no longer an inverter fault, so it no longer opens the SCS relay (before this, the car could not precharge).
   Brake light = filtered BPS ADC > 100 on pin 33 (MCLK2). R2D = BPS > 100 + fresh start press while TS is on.
   Drive-enable and the current command go out on CAN every 20 ms from boot. Drive-enable is 0 until DRIVE.
-- **Static APPS mapping on the car:** serial console `a` starts it, sweep the pedals, `a` again prints
-  paste-ready VcuCal values. Not done on the car yet; the current values are from the PCB bench sweep.
+- **Pedal mapping is LIVE (2026-12-19):** serial console `a` starts it, sweep the pedals, `a` again.
+  The result is applied straight away (not while in DRIVE) and saved to EEPROM, then loaded at boot.
+  `p` shows the live map, `z` resets to the firmware defaults. No reflash needed.
+- **Torque cap:** `VcuCal::TORQUE_LIMIT_PCT` (placeholder 30 %) scales the whole pedal onto 0..cap.
+  Also set the DTI max current in the DTI tool (hard limit). The cap is a % of that DTI max current.
 - **OPEN TODO:** `START_BTN_PIN` and `BUZZER_PIN` are still `-1` in `vcu_car/src/main.cpp`. Without the start pin
   the car cannot reach DRIVE (torque stays 0). Also verify on the car that TS off shows `Flt 2`.
-- Host test (30 checks pass, 2026-12-18), run from `vcu_car`:
+- Host test (37 checks pass, 2026-12-19), run from `vcu_car`:
   `g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test`
 - Teensy build OK (2026-12-18, PLATFORMIO_CORE_DIR=D:\platformio). Not flashed yet.
 

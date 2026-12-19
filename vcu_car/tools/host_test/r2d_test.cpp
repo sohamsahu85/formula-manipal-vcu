@@ -1,6 +1,6 @@
 // Host (PC) test for the start-up sequence, brake light and torque gating.
 // Build + run from the vcu_car folder:
-//   g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter \
+//   g++ -std=gnu++17 -I tools/host_test/shim -I lib/VcuApp -I lib/DTI550 -I lib/SignalFilter
 //       tools/host_test/r2d_test.cpp lib/VcuApp/VcuApp.cpp -o r2d_test && ./r2d_test
 #include <stdio.h>
 #include <string.h>
@@ -93,6 +93,32 @@ int main() {
     CHECK(o.torqueCmd > 5.0f && o.torqueCmd <= 10.0f + 1e-3f, "keeps ramping, no jump");
     step(full1, full2, 0, false, o);
     CHECK(o.torqueCmd == 0.0f, "leaving DRIVE cuts torque instantly");
+
+    // ---------------- torque cap (transmission) ----------------
+    for (int i = 0; i < 40; i++) step(full1, full2, 0, true, o);
+    CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT - 0.01f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT + 0.01f,
+          "full pedal settles at the torque cap, never above");
+    for (int i = 0; i < 60; i++) step(full1 / 2, full2 / 2, 0, true, o);
+    CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT * 0.45f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.55f,
+          "half pedal -> half of the cap (scaled, whole travel usable)");
+
+    // ---------------- live pedal mapping ----------------
+    {
+        VcuApp m; PedalCal bad = PEDAL_CAL_DEFAULT; bad.apps1Hi = bad.apps1Lo + 100;
+        CHECK(!m.setPedalCal(bad) && m.pedalCal().apps1Hi == VcuCal::APPS1_PRESSED_ADC,
+              "insane mapping (span 100) rejected, old one kept");
+        PedalCal c{ 400, 3000, 300, 2000, 3000 };
+        CHECK(m.setPedalCal(c), "sane mapping accepted");
+        VcuOutputs mo{};
+        for (int i = 0; i < 200; i++) m.sample(1700, 1150, 0);       // mid-travel on the NEW map
+        now += 20; VcuInputs vi{ now, now, dti, false }; m.control(vi, mo);
+        CHECK(mo.apps1Pct > 45 && mo.apps1Pct < 55 && mo.apps2Pct > 45 && mo.apps2Pct < 55,
+              "new mapping used live: both sensors read ~50 %");
+        CHECK(!mo.appsImplaus, "no false implausibility after remap");
+        for (int i = 0; i < 200; i++) m.sample(400, 300, 0);
+        now += 20; VcuInputs v2{ now, now, dti, false }; m.control(v2, mo);
+        CHECK(mo.apps1Pct == 0 && mo.apps2Pct == 0, "rest on the new map -> 0 %");
+    }
 
     VcuApp app2; // fresh: brake light = filtered BPS ADC > 100
     auto bl = [&](uint16_t bp) {

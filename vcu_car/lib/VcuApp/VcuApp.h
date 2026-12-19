@@ -36,6 +36,19 @@ namespace VcuCal {
     constexpr uint16_t APPS2_RELEASED_ADC  = 0;      // A7 pedal up   (measured)
     constexpr uint16_t APPS2_PRESSED_ADC   = 2587;   // A7 pedal down (measured)
     constexpr uint16_t BPS_PRESSED_ADC     = 3808;   // A6 full brake (measured)
+    // ^ these five are only the DEFAULTS. The live values come from the on-car
+    //   pedal mapping (console 'a'), applied at once and saved to EEPROM.
+
+    // ---- TORQUE CAP: protects the transmission ----
+    // The full pedal range (0..100 %) is SCALED onto 0..TORQUE_LIMIT_PCT, so the
+    // driver keeps the whole pedal travel for fine control, but the command
+    // can never exceed this. The value is a % of the inverter's own max-current
+    // setting (the DTI relative-current command), so:
+    //   TORQUE_LIMIT_PCT = 100 * (torque the gearbox may see, at the motor)
+    //                          / (motor torque at the DTI's configured max current)
+    // >>> Set the DTI's max current in the DTI tool as well: that is the hard
+    //     limit; this cap is the second layer. 30 % is a placeholder. <<<
+    constexpr float    TORQUE_LIMIT_PCT    = 30.0f;
 
     // FSG T11.8: if the two sensors disagree by >10 pp of pedal travel for
     // >100 ms, motor power must be cut until plausibility returns.
@@ -71,6 +84,17 @@ namespace VcuCal {
     //     show Flt 2 on the telemetry line. <<<
     constexpr uint8_t  DTI_FAULT_UNDERVOLTAGE = 0x02;
 }
+
+// Live pedal endpoints (filtered 12-bit ADC). Defaults = VcuCal constants.
+struct PedalCal {
+    uint16_t apps1Lo, apps1Hi;     // APPS1 released / fully pressed
+    uint16_t apps2Lo, apps2Hi;     // APPS2 released / fully pressed
+    uint16_t bpsHi;                // BPS full braking (rest = 0)
+};
+static constexpr PedalCal PEDAL_CAL_DEFAULT = {
+    VcuCal::APPS1_RELEASED_ADC, VcuCal::APPS1_PRESSED_ADC,
+    VcuCal::APPS2_RELEASED_ADC, VcuCal::APPS2_PRESSED_ADC,
+    VcuCal::BPS_PRESSED_ADC };
 
 struct VcuInputs {
     uint32_t    nowMs;
@@ -109,6 +133,21 @@ public:
     // -> slew limit.
     void control(const VcuInputs &in, VcuOutputs &out);
 
+    // Live pedal mapping. Rejects (returns false, keeps the old values) any set
+    // that is not sane: every span >= MIN_SPAN counts and inside 0..4095.
+    static constexpr uint16_t MIN_SPAN = 500;
+    static bool pedalCalValid(const PedalCal &c) {
+        return c.apps1Hi <= VcuCal::ADC_FULL && c.apps2Hi <= VcuCal::ADC_FULL &&
+               c.bpsHi   <= VcuCal::ADC_FULL &&
+               c.apps1Hi >= c.apps1Lo + MIN_SPAN && c.apps2Hi >= c.apps2Lo + MIN_SPAN &&
+               c.bpsHi   >= MIN_SPAN;
+    }
+    bool setPedalCal(const PedalCal &c) {
+        if (!pedalCalValid(c)) return false;
+        cal_ = c; return true;
+    }
+    const PedalCal &pedalCal() const { return cal_; }
+
     // Read-only taps on the current filtered signals (post median+EMA), for
     // diagnostics / signal scope only. Available at the 1 kHz sample rate,
     // unlike VcuOutputs which is only refreshed at the 50 Hz command rate.
@@ -137,6 +176,7 @@ private:
     float    apps1Med_     = 0;        // median-only (fast) for T11.8 detection
     float    apps2Med_     = 0;
     float    appsCmdPrev_  = 0;
+    PedalCal cal_          = PEDAL_CAL_DEFAULT;
     bool     bppcLatched_  = false;
     uint32_t implausSince_ = 0;        // ms when disagreement began (0 = plausible)
     bool     implausLatched_ = false;  // T11.8 cut active

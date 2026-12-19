@@ -25,10 +25,10 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     // ---- map EACH APPS to pedal % by its own calibration (no fixed deadband) ----
     // The two sensors have deliberately different transfer functions (FSG
     // T11.8.6), so each has its own released/pressed endpoints.
-    out.apps1Pct = clampf((float)mapInt(out.appsADC,  VcuCal::APPS1_RELEASED_ADC,
-                                        VcuCal::APPS1_PRESSED_ADC, 0, 100), 0.0f, 100.0f);
-    out.apps2Pct = clampf((float)mapInt(out.apps2ADC, VcuCal::APPS2_RELEASED_ADC,
-                                        VcuCal::APPS2_PRESSED_ADC, 0, 100), 0.0f, 100.0f);
+    out.apps1Pct = clampf((float)mapInt(out.appsADC,  cal_.apps1Lo, cal_.apps1Hi, 0, 100),
+                          0.0f, 100.0f);
+    out.apps2Pct = clampf((float)mapInt(out.apps2ADC, cal_.apps2Lo, cal_.apps2Hi, 0, 100),
+                          0.0f, 100.0f);
 
     // ---- FSG T11.8 dual-APPS implausibility ----
     // Detection runs on the MEDIAN signal (spike-rejected but NOT EMA-smoothed)
@@ -37,9 +37,9 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     // (The EMA-based apps1Pct/apps2Pct above are still used for the torque
     // command and telemetry, where smoothness matters.)
     float med1Pct = clampf((float)mapInt((long)(apps1Med_ + 0.5f),
-                        VcuCal::APPS1_RELEASED_ADC, VcuCal::APPS1_PRESSED_ADC, 0, 100), 0.0f, 100.0f);
+                        cal_.apps1Lo, cal_.apps1Hi, 0, 100), 0.0f, 100.0f);
     float med2Pct = clampf((float)mapInt((long)(apps2Med_ + 0.5f),
-                        VcuCal::APPS2_RELEASED_ADC, VcuCal::APPS2_PRESSED_ADC, 0, 100), 0.0f, 100.0f);
+                        cal_.apps2Lo, cal_.apps2Hi, 0, 100), 0.0f, 100.0f);
     // If the two disagree by >10 pp for >100 ms, cut motor power. Latches while
     // implausible; clears when they agree again. The timer enforces ">100 ms" --
     // a brief glitch does not trip.
@@ -59,7 +59,7 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     float apps = (out.apps1Pct < out.apps2Pct) ? out.apps1Pct : out.apps2Pct;
     out.pedalPct = apps;                          // pre-cut value, for logging
 
-    out.brakePct = clampf((float)mapInt(out.bpsADC, 0, VcuCal::BPS_PRESSED_ADC, 0, 100),
+    out.brakePct = clampf((float)mapInt(out.bpsADC, 0, cal_.bpsHi, 0, 100),
                           0.0f, 100.0f);
 
     // ---- brake light: simple threshold on the filtered BPS ADC ----
@@ -86,6 +86,10 @@ void VcuApp::control(const VcuInputs &in, VcuOutputs &out) {
     // Cut BEFORE the slew limiter so the command is 0 on entry to DRIVE and
     // then ramps up gradually, instead of jumping to the pedal position.
     if (!in.driveAllowed) apps = 0.0f;
+
+    // ---- torque cap (transmission): scale, don't clip, so the whole pedal
+    // travel stays usable. Before the slew limiter, so the ramp acts on it too.
+    apps *= VcuCal::TORQUE_LIMIT_PCT / 100.0f;
 
     // ---- rising slew limit; a cut passes straight through (safe direction) ----
     float d = apps - appsCmdPrev_;
