@@ -70,7 +70,7 @@ namespace VcuCal {
     // independent of every fault cut and of the drive state.
     // >>> Confirm during the static mapping on the car: BPS at rest must read
     //     clearly below this, or the brake light stays on. <<<
-    constexpr uint16_t BPS_ON_ADC          = 100;
+    constexpr uint16_t BPS_ON_ADC          = 400;
     constexpr float    APPS_MAX_RISE       =  5.0f;  // %/tick rising slew limit
     constexpr float    FILTER_ALPHA        =  0.10f; // EMA ~18 Hz at 1 kHz
     constexpr uint32_t CAN_TIMEOUT_MS      = 200;    // stale inverter feedback

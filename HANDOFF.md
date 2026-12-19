@@ -31,7 +31,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   IDLE -> TS_ON (bus > 60 V for 500 ms) -> BUZZER (brake + fresh start press, 2 s) -> DRIVE.
   Fault or stale CAN drops back to TS_ON; TS lost drops to IDLE. A reboot never re-arms DRIVE.
 - `VcuApp`: `VcuInputs.driveAllowed` (torque forced to 0 before the slew limiter),
-  `VcuOutputs.brakeLight` (now a plain BPS ADC > 100 threshold, see update below).
+  `VcuOutputs.brakeLight` (now a plain BPS ADC > 400 threshold, see update below).
 - `main.cpp`: DriveState wired into controlTask; `dtiDriveEnable(drv.driveAllowed())`;
   `relayStates()` is now the single source of truth for relay state (driver, SD log, telemetry);
   telemetry line shows the drive state and LIGHT.
@@ -39,7 +39,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   it stops logging after 3 consecutive failed writes, so the health line shows SD:FAIL.
 - **2026-12-18 update:** TS-on = inverter NOT reporting undervoltage (DTI fault 0x02), debounced 500 ms.
   Undervoltage is no longer an inverter fault, so it no longer opens the SCS relay (before this, the car could not precharge).
-  Brake light = filtered BPS ADC > 100 on pin 33 (MCLK2). R2D = BPS > 100 + fresh start press while TS is on.
+  Brake light = filtered BPS ADC > 400 on pin 33 (MCLK2). R2D = BPS > 400 + fresh start press while TS is on.
   Drive-enable and the current command go out on CAN every 20 ms from boot. Drive-enable is 0 until DRIVE.
 - **Pedal mapping is LIVE (2026-12-19):** serial console `a` starts it, sweep the pedals, `a` again.
   The result is applied straight away (not while in DRIVE) and saved to EEPROM, then loaded at boot.

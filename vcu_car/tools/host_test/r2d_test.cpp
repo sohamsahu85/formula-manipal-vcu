@@ -120,17 +120,17 @@ int main() {
         CHECK(mo.apps1Pct == 0 && mo.apps2Pct == 0, "rest on the new map -> 0 %");
     }
 
-    VcuApp app2; // fresh: brake light = filtered BPS ADC > 100
+    VcuApp app2; // fresh: brake light = filtered BPS ADC > BPS_ON_ADC
     auto bl = [&](uint16_t bp) {
         for (int i = 0; i < 200; i++) app2.sample(0, 0, bp);   // let the EMA settle
         now += 20; VcuInputs vi{ now, now, dti, true }; VcuOutputs oo{}; app2.control(vi, oo); return oo; };
     CHECK(!bl(0).brakeLight,   "brake light off at rest (BPS 0)");
-    CHECK(!bl(95).brakeLight,  "off at BPS 95 (below 100)");
-    CHECK(bl(130).brakeLight,  "on at BPS 130 (above 100)");
+    CHECK(!bl(VcuCal::BPS_ON_ADC - 20).brakeLight, "off just below the BPS threshold");
+    CHECK(bl(VcuCal::BPS_ON_ADC + 30).brakeLight,  "on just above the BPS threshold");
     CHECK(bl(3000).brakeLight, "on at hard braking");
     CHECK(!bl(40).brakeLight,  "off again when released");
     {   // brake light works with no TS, no CAN, no R2D
-        VcuApp a3; for (int i = 0; i < 200; i++) a3.sample(0, 0, 500);
+        VcuApp a3; for (int i = 0; i < 200; i++) a3.sample(0, 0, VcuCal::BPS_ON_ADC + 200);
         VcuInputs vi{ now, 0, dti, false }; VcuOutputs oo{}; a3.control(vi, oo);
         CHECK(oo.brakeLight && oo.canStale, "brake light on even with CAN stale + R2D not reached");
     }
