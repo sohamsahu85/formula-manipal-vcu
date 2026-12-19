@@ -193,7 +193,7 @@ static inline void calSample(const VcuOutputs &o) {
     }
 }
 
-struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; };
+struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; uint8_t startPin; };
 static Snapshot      shared;                // Control -> Log / Telemetry
 static volatile bool sharedFresh = false;   // set by Control, cleared by Log
 
@@ -360,7 +360,8 @@ static void controlTask(void *) {
 
             // hand off to the low-priority tasks; skip if busy (never block)
             if (osMutexTake(&snapMtx, 0)) {
-                shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state(), di.startPressed };
+                shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state(), di.startPressed,
+                                   (uint8_t)(START_BTN_PIN >= 0 ? digitalRead(START_BTN_PIN) : 9) };
                 sharedFresh = true;
                 osMutexGive(&snapMtx);
             }
@@ -584,10 +585,10 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s%s A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            Serial.printf("[mini] %s START %d(pin %u) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | trq %.1f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
-                DriveState::name((DriveState::State)s.drv), s.start ? " START" : "",
+                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, (unsigned)s.startPin,
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : "ok  ",
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",

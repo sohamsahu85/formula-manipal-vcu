@@ -47,7 +47,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
 - **Torque cap:** `VcuCal::TORQUE_LIMIT_PCT` (placeholder 30 %) scales the whole pedal onto 0..cap.
   Also set the DTI max current in the DTI tool (hard limit). The cap is a % of that DTI max current.
 - **Start button = A10 (pin 24)**, to GND, internal pullup, pressed = LOW, 60 ms debounce.
-  The telemetry line shows ` START` while it is pressed (check the wiring on the bench). Pin is 3.3 V only.
+  The telemetry line always shows `START 0/1(pin x)`: debounced state + raw pin level (1 = released, 0 = pressed). Pin is 3.3 V only.
 - **Buzzer = pin 34** (active HIGH, 2 s). **OPEN TODO:** set `TORQUE_LIMIT_PCT`
   from the transmission rating. Verify on the car that TS off shows `Flt 2`.
 - Host test (37 checks pass, 2026-12-19), run from `vcu_car`:
