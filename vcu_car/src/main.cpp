@@ -44,18 +44,29 @@ void DTI550_decode(const CAN_message_t &msg);
 
 // ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
 // BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
-// START: A10 (Teensy pin 24). Button between the pin and GND, internal pullup,
-//   pressed = LOW. The pin is 3.3 V only: NEVER feed it 12 V directly.
+// START: A5 (Teensy pin 19), read as ANALOG. Active LOW: ~3.3 V at rest
+//   (internal pullup and/or the board's own pullup), button pulls it to GND.
+//   Pressed below START_PRESS_ADC, released above START_RELEASE_ADC (hysteresis).
+//   The pin is 3.3 V only: NEVER feed it 5 V or 12 V directly.
 // BUZZER: Teensy pin 34 (active HIGH: LOW at rest, HIGH for the 2 s R2D sound).
-#define START_BTN_PIN    A10  // start button input (pin 24)
+#define START_BTN_PIN    A5   // start button input (pin 19), analog read
 #define BUZZER_PIN       34   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
-// Polarity: VERIFY on the bench. Start button assumed to pull the pin LOW
-// (INPUT_PULLUP); buzzer / brake-light drivers assumed active HIGH.
-static const int START_PRESSED_LEVEL = LOW;
+// Polarity: VERIFY on the bench. Start button: analog, active LOW (see above);
+// buzzer / brake-light drivers assumed active HIGH.
 static const int OUT_ON_LEVEL        = HIGH;
+// Analog read with hysteresis: 12-bit, 3.3 V full scale.
+static const uint16_t START_PRESS_ADC   = 1500;   // < ~1.2 V -> pressed
+static const uint16_t START_RELEASE_ADC = 2500;   // > ~2.0 V -> released
+static volatile uint16_t startAdc = 0;            // last raw reading (telemetry)
 static inline bool readStartRaw() {
-    return START_BTN_PIN >= 0 && digitalRead(START_BTN_PIN) == START_PRESSED_LEVEL;
+    static bool pressed = false;
+    if (START_BTN_PIN < 0) return false;
+    uint16_t v = analogRead(START_BTN_PIN);
+    startAdc = v;
+    if (v < START_PRESS_ADC)        pressed = true;
+    else if (v > START_RELEASE_ADC) pressed = false;   // between: hold
+    return pressed;
 }
 // Debounced start button, called once per 50 Hz command cycle: the state only
 // changes after START_DEBOUNCE identical reads in a row (3 x 20 ms = 60 ms), so
@@ -202,7 +213,7 @@ static inline void calSample(const VcuOutputs &o) {
     }
 }
 
-struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; uint8_t startPin;
+struct Snapshot { VcuOutputs out; DTI550_Data dti; uint32_t t_ms; uint8_t drv; bool start; uint16_t startAdc;
                   bool den; bool denOk; bool buz; };  // drive-enable value sent, CAN write ok, buzzer pin
 static Snapshot      shared;                // Control -> Log / Telemetry
 static volatile bool sharedFresh = false;   // set by Control, cleared by Log
@@ -374,7 +385,7 @@ static void controlTask(void *) {
             // hand off to the low-priority tasks; skip if busy (never block)
             if (osMutexTake(&snapMtx, 0)) {
                 shared = Snapshot{ out, dtiCopy, millis(), (uint8_t)drv.state(), di.startPressed,
-                                   (uint8_t)(START_BTN_PIN >= 0 ? digitalRead(START_BTN_PIN) : 9),
+                                   startAdc,
                                    allow, denOk, drv.buzzer() };
                 sharedFresh = true;
                 osMutexGive(&snapMtx);
@@ -599,12 +610,12 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s%s START %d(A10=%s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            Serial.printf("[mini] %s%s START %d(A5 %u=%.2fV) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | DEN %d(%s) BUZ %d | trq %.1f erpm %.0f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
                 VcuCal::APPS_CHECK_BYPASS ? (R2D_BENCH_TEST ? "!APPS-BYPASS! !BENCH-NO-DRIVE! " : "!APPS-BYPASS! ")
                                           : (R2D_BENCH_TEST ? "!BENCH-NO-DRIVE! " : ""),
-                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, s.startPin == 9 ? "n/a" : (s.startPin ? "HIGH" : "LOW"),
+                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, (unsigned)s.startAdc, s.startAdc * 3.3f / 4095.0f,
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : (s.out.appsImplausSeen ? "IMPL*" : "ok  "),
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
