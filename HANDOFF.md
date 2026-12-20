@@ -46,7 +46,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   `p` shows the live map, `z` resets to the firmware defaults. No reflash needed.
 - **Torque cap:** `VcuCal::TORQUE_LIMIT_PCT` (placeholder 30 %) scales the whole pedal onto 0..cap.
   Also set the DTI max current in the DTI tool (hard limit). The cap is a % of that DTI max current.
-- **Start button = A5 (pin 19), ANALOG read** (moved from A10 on 2026-12-20: A10 never showed 3.3 V).
+- **Start button = A11 (pin 25), DIGITAL** (2026-12-20; A10 never showed 3.3 V). `START_ANALOG = true` + `START_BTN_PIN A5` = analog try on pin 19.
   Active LOW: ~3.3 V at rest (internal 22k pullup on), button to GND. Pressed < ADC 1500 (~1.2 V),
   released > 2500 (~2.0 V), plus 60 ms debounce. Telemetry: `START 0(A5 4095=3.30V)`.
 - `R2D_BENCH_TEST` in `vcu_car/src/main.cpp` is **false** (bench start/buzzer check passed 2026-12-20). Setting it

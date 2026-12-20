@@ -44,12 +44,15 @@ void DTI550_decode(const CAN_message_t &msg);
 
 // ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
 // BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
-// START: A5 (Teensy pin 19), read as ANALOG. Active LOW: ~3.3 V at rest
-//   (internal pullup and/or the board's own pullup), button pulls it to GND.
-//   Pressed below START_PRESS_ADC, released above START_RELEASE_ADC (hysteresis).
+// START: active LOW in both modes: ~3.3 V at rest (internal 22k pullup), the
+//   button pulls the pin to GND. Pin + mode chosen below:
+//     digital (START_ANALOG = false): A11 = pin 25, pressed = LOW
+//     analog  (START_ANALOG = true) : e.g. A5 = pin 19, pressed < START_PRESS_ADC,
+//                                     released > START_RELEASE_ADC (hysteresis)
 //   The pin is 3.3 V only: NEVER feed it 5 V or 12 V directly.
 // BUZZER: Teensy pin 34 (active HIGH: LOW at rest, HIGH for the 2 s R2D sound).
-#define START_BTN_PIN    A5   // start button input (pin 19), analog read
+#define START_BTN_PIN    A11  // start button input (pin 25). Analog try: A5 (pin 19)
+static const bool START_ANALOG = false;   // false = digital read, true = analog
 #define BUZZER_PIN       34   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
 // Polarity: VERIFY on the bench. Start button: analog, active LOW (see above);
@@ -62,6 +65,11 @@ static volatile uint16_t startAdc = 0;            // last raw reading (telemetry
 static inline bool readStartRaw() {
     static bool pressed = false;
     if (START_BTN_PIN < 0) return false;
+    if (!START_ANALOG) {                              // digital: LOW = pressed
+        bool high = digitalRead(START_BTN_PIN) == HIGH;
+        startAdc = high ? 4095 : 0;                   // shown as HIGH / LOW
+        return !high;
+    }
     uint16_t v = analogRead(START_BTN_PIN);
     startAdc = v;
     if (v < START_PRESS_ADC)        pressed = true;
@@ -610,12 +618,16 @@ static void telemetryTask(void *) {
         if (have) {
             bool scsOpen, appsOpen;                              // relay -> SDC open
             relayStates(s.out, s.t_ms, scsOpen, appsOpen);
-            Serial.printf("[mini] %s%s START %d(A5 %u=%.2fV) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
+            char startStr[24];
+            if (START_ANALOG) snprintf(startStr, sizeof startStr, "%u=%.2fV",
+                                       (unsigned)s.startAdc, s.startAdc * 3.3f / 4095.0f);
+            else              snprintf(startStr, sizeof startStr, "%s", s.startAdc ? "HIGH" : "LOW");
+            Serial.printf("[mini] %s%s START %d(pin%d %s) A1 %u(%.0f%%) A2 %u(%.0f%%) %s BPS %u(%.0f%%)%s BPPC %s "
                           "stale %d inv %d | RLY scs:%s apps:%s | DEN %d(%s) BUZ %d | trq %.1f erpm %.0f Vin %.1f Flt %u | "
                           "ctrl %lu tick %lu millis %lu\n",
                 VcuCal::APPS_CHECK_BYPASS ? (R2D_BENCH_TEST ? "!APPS-BYPASS! !BENCH-NO-DRIVE! " : "!APPS-BYPASS! ")
                                           : (R2D_BENCH_TEST ? "!BENCH-NO-DRIVE! " : ""),
-                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, (unsigned)s.startAdc, s.startAdc * 3.3f / 4095.0f,
+                DriveState::name((DriveState::State)s.drv), s.start ? 1 : 0, (int)START_BTN_PIN, startStr,
                 s.out.appsADC, s.out.apps1Pct, s.out.apps2ADC, s.out.apps2Pct,
                 s.out.appsImplaus ? "IMPL" : (s.out.appsImplausSeen ? "IMPL*" : "ok  "),
                 s.out.bpsADC, s.out.brakePct, s.out.brakeLight ? " LIGHT" : "",
