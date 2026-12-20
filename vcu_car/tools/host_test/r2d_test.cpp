@@ -95,10 +95,11 @@ int main() {
     CHECK(o.torqueCmd == 0.0f, "leaving DRIVE cuts torque instantly");
 
     // ---------------- torque cap (transmission) ----------------
-    for (int i = 0; i < 40; i++) step(full1, full2, 0, true, o);
+    const int SETTLE = (int)(VcuCal::TORQUE_LIMIT_PCT / VcuCal::APPS_MAX_RISE) + 20;   // ramp time + margin
+    for (int i = 0; i < SETTLE; i++) step(full1, full2, 0, true, o);
     CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT - 0.01f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT + 0.01f,
           "full pedal settles at the torque cap, never above");
-    for (int i = 0; i < 60; i++) step((VcuCal::APPS1_RELEASED_ADC + full1) / 2,
+    for (int i = 0; i < SETTLE; i++) step((VcuCal::APPS1_RELEASED_ADC + full1) / 2,
                                      (VcuCal::APPS2_RELEASED_ADC + full2) / 2, 0, true, o);
     CHECK(o.torqueCmd > VcuCal::TORQUE_LIMIT_PCT * 0.45f && o.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.55f,
           "half pedal -> half of the cap (scaled, whole travel usable)");
