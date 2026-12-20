@@ -46,12 +46,12 @@ void DTI550_decode(const CAN_message_t &msg);
 // BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
 // START: active LOW in both modes: ~3.3 V at rest (internal 22k pullup), the
 //   button pulls the pin to GND. Pin + mode chosen below:
-//     digital (START_ANALOG = false): A11 = pin 25, pressed = LOW
+//     digital (START_ANALOG = false): pin 5, HIGH released, LOW pressed
 //     analog  (START_ANALOG = true) : e.g. A5 = pin 19, pressed < START_PRESS_ADC,
 //                                     released > START_RELEASE_ADC (hysteresis)
 //   The pin is 3.3 V only: NEVER feed it 5 V or 12 V directly.
 // BUZZER: Teensy pin 34 (active HIGH: LOW at rest, HIGH for the 2 s R2D sound).
-#define START_BTN_PIN    A11  // start button input (pin 25). Analog try: A5 (pin 19)
+#define START_BTN_PIN    5    // start button input: digital pin 5. Analog try: A5 (pin 19)
 static const bool START_ANALOG = false;   // false = digital read, true = analog
 #define BUZZER_PIN       34   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
