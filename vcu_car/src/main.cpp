@@ -59,8 +59,11 @@ static const bool START_ANALOG = true;    // false = digital read, true = analog
 // buzzer / brake-light drivers assumed active HIGH.
 static const int OUT_ON_LEVEL        = HIGH;
 // Analog read with hysteresis: 12-bit, 3.3 V full scale.
-static const uint16_t START_PRESS_ADC   = 1500;   // < ~1.2 V -> pressed
-static const uint16_t START_RELEASE_ADC = 2500;   // > ~2.0 V -> released
+// Measured on the car (A5, pin 19, 2026-12-20): released 1314 (1.06 V; the
+// board loads the pin ~10k to GND against the 22k pullup), pressed <= 591
+// (0.48 V). Thresholds sit between them with ~200 counts margin each side.
+static const uint16_t START_PRESS_ADC   = 800;    // < 0.64 V -> pressed
+static const uint16_t START_RELEASE_ADC = 1100;   // > 0.89 V -> released
 static volatile uint16_t startAdc = 0;            // last raw reading (telemetry)
 static inline bool readStartRaw() {
     static bool pressed = false;
