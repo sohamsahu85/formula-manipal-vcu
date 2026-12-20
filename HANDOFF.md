@@ -52,7 +52,7 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
 - `R2D_BENCH_TEST` in `vcu_car/src/main.cpp` is **false** (bench start/buzzer check passed 2026-12-20). Setting it
   true again = start sequence without TS/inverter, drive-enable forced 0 (bench use only).
 - **FIRST-RUN SETUP (2026-12-20):** pedal = **APPS2 only** (`APPS_BYPASS_SENSOR = 2`), APPS2 0 % = **615**,
-  `TORQUE_LIMIT_PCT = 10`, ramp `APPS_MAX_RISE = 0.5 %/20 ms`, speed limit `MAX_ERPM = 3000` (PLACEHOLDER, taper
+  `TORQUE_LIMIT_PCT = 40`, ramp `APPS_MAX_RISE = 0.5 %/20 ms`, speed limit `MAX_ERPM = 3000` (PLACEHOLDER, taper
   from 80 %), BPS 0 % = 400 (`BPS_RELEASED_ADC`, rest offset ~398). APPS1 reads 0 V: its 5 V supply is being traced.
   An EEPROM pedal map (console `a`) overrides the 615 default: boot prints which one is used.
 - **!! APPS CHECK BYPASS IS ON (2026-12-20) !!** `VcuCal::APPS_CHECK_BYPASS = true` in `VcuApp.h`: the T11.8

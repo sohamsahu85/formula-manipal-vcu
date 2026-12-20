@@ -51,7 +51,7 @@ namespace VcuCal {
     //                          / (motor torque at the DTI's configured max current)
     // >>> Set the DTI's max current in the DTI tool as well: that is the hard
     //     limit; this cap is the second layer. 30 % is a placeholder. <<<
-    constexpr float    TORQUE_LIMIT_PCT    = 10.0f;   // FIRST RUNS: very low
+    constexpr float    TORQUE_LIMIT_PCT    = 40.0f;   // raised from 10 % (2026-12-20)
 
     // ---- SPEED LIMIT (first runs): torque tapers to 0 between 80 % and 100 %
     // of MAX_ERPM, so the car cannot keep accelerating at a low torque either.
