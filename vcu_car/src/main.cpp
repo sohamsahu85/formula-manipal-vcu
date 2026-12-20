@@ -51,8 +51,8 @@ void DTI550_decode(const CAN_message_t &msg);
 //                                     released > START_RELEASE_ADC (hysteresis)
 //   The pin is 3.3 V only: NEVER feed it 5 V or 12 V directly.
 // BUZZER: Teensy pin 34 (active HIGH: LOW at rest, HIGH for the 2 s R2D sound).
-#define START_BTN_PIN    5    // start button input: digital pin 5. Analog try: A5 (pin 19)
-static const bool START_ANALOG = false;   // false = digital read, true = analog
+#define START_BTN_PIN    A5   // start button input: A5 = pin 19, ANALOG. Digital option: pin 5
+static const bool START_ANALOG = true;    // false = digital read, true = analog
 #define BUZZER_PIN       34   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
 // Polarity: VERIFY on the bench. Start button: analog, active LOW (see above);
