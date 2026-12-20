@@ -51,7 +51,7 @@ namespace VcuCal {
     //                          / (motor torque at the DTI's configured max current)
     // >>> Set the DTI's max current in the DTI tool as well: that is the hard
     //     limit; this cap is the second layer. 30 % is a placeholder. <<<
-    constexpr float    TORQUE_LIMIT_PCT    = 40.0f;   // raised from 10 % (2026-12-20)
+    constexpr float    TORQUE_LIMIT_PCT    = 100.0f;  // NO CAP (2026-12-20): pedal -> full DTI max current
 
     // ---- SPEED LIMIT (first runs): torque tapers to 0 between 80 % and 100 %
     // of MAX_ERPM, so the car cannot keep accelerating at a low torque either.
@@ -59,7 +59,7 @@ namespace VcuCal {
     //   MAX_ERPM = target km/h / 3.6 / (pi x wheel dia m) x 60 x gear ratio x pole pairs
     // >>> PLACEHOLDER - set from your motor pole pairs + final drive. Watch the
     //     'erpm' value on telemetry on the first roll. 0 = limiter off. <<<
-    constexpr float    MAX_ERPM            = 3000.0f;
+    constexpr float    MAX_ERPM            = 0.0f;    // 0 = speed limit OFF (2026-12-20)
 
     // FSG T11.8: if the two sensors disagree by >10 pp of pedal travel for
     // >100 ms, motor power must be cut until plausibility returns.
@@ -89,8 +89,7 @@ namespace VcuCal {
     // >>> Confirm during the static mapping on the car: BPS at rest must read
     //     clearly below this, or the brake light stays on. <<<
     constexpr uint16_t BPS_ON_ADC          = 450;
-    constexpr float    APPS_MAX_RISE       =  0.5f;  // %/tick rising slew (first runs: slow,
-                                                     //  0 -> 10 % cap takes 0.4 s)
+    constexpr float    APPS_MAX_RISE       = 100.0f; // %/tick rising slew: 100 = NO RAMP (2026-12-20)
     constexpr float    FILTER_ALPHA        =  0.10f; // EMA ~18 Hz at 1 kHz
     constexpr uint32_t CAN_TIMEOUT_MS      = 200;    // stale inverter feedback
 

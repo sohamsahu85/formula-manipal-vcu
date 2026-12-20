@@ -51,10 +51,10 @@ They are all in `D:\FormulaManipal_handoff_2026-12-15.zip` on the old laptop.
   released > 2500 (~2.0 V), plus 60 ms debounce. Telemetry: `START 0(A5 4095=3.30V)`.
 - `R2D_BENCH_TEST` in `vcu_car/src/main.cpp` is **false** (bench start/buzzer check passed 2026-12-20). Setting it
   true again = start sequence without TS/inverter, drive-enable forced 0 (bench use only).
-- **FIRST-RUN SETUP (2026-12-20):** pedal = **APPS2 only** (`APPS_BYPASS_SENSOR = 2`), APPS2 0 % = **615**,
-  `TORQUE_LIMIT_PCT = 40`, ramp `APPS_MAX_RISE = 0.5 %/20 ms`, speed limit `MAX_ERPM = 3000` (PLACEHOLDER, taper
-  from 80 %), BPS 0 % = 400 (`BPS_RELEASED_ADC`, rest offset ~398). APPS1 reads 0 V: its 5 V supply is being traced.
-  An EEPROM pedal map (console `a`) overrides the 615 default: boot prints which one is used.
+- **ALL VCU LIMITS OFF (2026-12-20):** `TORQUE_LIMIT_PCT = 100`, `APPS_MAX_RISE = 100` (no ramp), `MAX_ERPM = 0`
+  (no speed limit): pedal 0-100 % -> 0-100 % of the DTI max current. The DTI max current is the ONLY torque limit
+  (the transmission cannot take full motor torque). Safety cuts (BPPC, inverter fault, CAN stale, R2D) still on.
+  Pedal = APPS2 only, 0 % = 615. BPS 0 % = 400.
 - **!! APPS CHECK BYPASS IS ON (2026-12-20) !!** `VcuCal::APPS_CHECK_BYPASS = true` in `VcuApp.h`: the T11.8
   dual-APPS check does not cut torque or open the APPS relay, and the pedal = APPS1 only. Test use only.
   **Set it false before real running / scrutineering.** Boot and telemetry print `!APPS-BYPASS!`.

@@ -90,7 +90,10 @@ int main() {
     step(full1, full2, 0, true, o);
     CHECK(o.torqueCmd > 0.0f && o.torqueCmd <= VcuCal::APPS_MAX_RISE + 1e-3f, "entering DRIVE: torque ramps from 0 (<= APPS_MAX_RISE/step)");
     step(full1, full2, 0, true, o);
-    CHECK(o.torqueCmd > VcuCal::APPS_MAX_RISE && o.torqueCmd <= 2 * VcuCal::APPS_MAX_RISE + 1e-3f, "keeps ramping, no jump");
+    if (VcuCal::APPS_MAX_RISE < 50.0f)
+        CHECK(o.torqueCmd > VcuCal::APPS_MAX_RISE && o.torqueCmd <= 2 * VcuCal::APPS_MAX_RISE + 1e-3f, "keeps ramping, no jump");
+    else
+        CHECK(o.torqueCmd > 99.0f * VcuCal::TORQUE_LIMIT_PCT / 100.0f, "no ramp: full pedal -> full command at once");
     step(full1, full2, 0, false, o);
     CHECK(o.torqueCmd == 0.0f, "leaving DRIVE cuts torque instantly");
 
@@ -164,12 +167,17 @@ int main() {
         CHECK(qo.brakePct == 0 && !qo.sendBrake, "BPS at 0 -> brake 0 %, current command (not brake)");
         run(f1, f2, 0, 100);
         CHECK(qo.torqueCmd <= VcuCal::TORQUE_LIMIT_PCT + 0.01f, "full pedal never exceeds the torque cap");
-        run(f1, f2, VcuCal::MAX_ERPM * 0.9f, 1);
-        CHECK(qo.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.6f, "at 90 % of MAX_ERPM torque is tapered");
-        run(f1, f2, VcuCal::MAX_ERPM * 1.05f, 1);
-        CHECK(qo.torqueCmd == 0, "above MAX_ERPM -> torque 0");
-        run(f1, f2, -VcuCal::MAX_ERPM * 1.05f, 1);
-        CHECK(qo.torqueCmd == 0, "reverse ERPM counts too (abs)");
+        if (VcuCal::MAX_ERPM > 0.0f) {
+            run(f1, f2, VcuCal::MAX_ERPM * 0.9f, 1);
+            CHECK(qo.torqueCmd < VcuCal::TORQUE_LIMIT_PCT * 0.6f, "at 90 % of MAX_ERPM torque is tapered");
+            run(f1, f2, VcuCal::MAX_ERPM * 1.05f, 1);
+            CHECK(qo.torqueCmd == 0, "above MAX_ERPM -> torque 0");
+            run(f1, f2, -VcuCal::MAX_ERPM * 1.05f, 1);
+            CHECK(qo.torqueCmd == 0, "reverse ERPM counts too (abs)");
+        } else {
+            run(f1, f2, 20000.0f, 3);
+            CHECK(qo.torqueCmd > 99.0f * VcuCal::TORQUE_LIMIT_PCT / 100.0f, "speed limit OFF: full command at any ERPM");
+        }
     }
     {   // BPS rest offset: ~398 at rest must NOT look like braking
         VcuApp r; VcuOutputs ro{};
