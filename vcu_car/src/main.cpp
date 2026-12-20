@@ -44,16 +44,15 @@ void DTI550_decode(const CAN_message_t &msg);
 
 // ---- driver-interface I/O (start button, R2D buzzer, brake light) ----------
 // BRAKE LIGHT: Teensy pin 33 (MCLK2), net "Brake Light sig" on the VCU PCB.
-// START: A10 (Teensy pin 24). ACTIVE HIGH: internal pulldown holds it LOW at
-//   rest; the button connects it to 3.3 V when pressed (pressed = HIGH).
-//   The pin is 3.3 V only: NEVER feed it 5 V or 12 V directly.
+// START: A10 (Teensy pin 24). Button between the pin and GND, internal pullup,
+//   pressed = LOW. The pin is 3.3 V only: NEVER feed it 12 V directly.
 // BUZZER: Teensy pin 34 (active HIGH: LOW at rest, HIGH for the 2 s R2D sound).
 #define START_BTN_PIN    A10  // start button input (pin 24)
 #define BUZZER_PIN       34   // R2D buzzer output
 #define BRAKE_LIGHT_PIN  33   // MCLK2 -> brake light driver
-// Polarity: VERIFY on the bench. Start button is ACTIVE HIGH (pulldown, to 3.3 V);
-// buzzer / brake-light drivers assumed active HIGH.
-static const int START_PRESSED_LEVEL = HIGH;   // active high (pulldown)
+// Polarity: VERIFY on the bench. Start button assumed to pull the pin LOW
+// (INPUT_PULLUP); buzzer / brake-light drivers assumed active HIGH.
+static const int START_PRESSED_LEVEL = LOW;
 static const int OUT_ON_LEVEL        = HIGH;
 static inline bool readStartRaw() {
     return START_BTN_PIN >= 0 && digitalRead(START_BTN_PIN) == START_PRESSED_LEVEL;
@@ -667,7 +666,7 @@ void setup() {
     pinMode(APPS_PIN,  INPUT);
     pinMode(APPS2_PIN, INPUT);
     pinMode(BPS_PIN,   INPUT);
-    if (START_BTN_PIN   >= 0) pinMode(START_BTN_PIN, INPUT_PULLDOWN);   // LOW at rest
+    if (START_BTN_PIN   >= 0) pinMode(START_BTN_PIN, INPUT_PULLUP);
     if (START_BTN_PIN < 0)
         Serial.println("WARNING: START_BTN_PIN unassigned - ready-to-drive unreachable, torque stays 0");
     if (BUZZER_PIN < 0)
